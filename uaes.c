@@ -320,8 +320,10 @@ void UAES_CBC_Encrypt(UAES_CBC_Ctx_t *ctx,
         Cipher(&ctx->aes_ctx, &output[i], &output[i]);
         iv = &output[i];
     }
-    // Store the iv in the context for later use.
-    (void)memcpy(ctx->iv, iv, sizeof(ctx->iv));
+    // An empty call leaves iv pointing at ctx->iv.
+    if (len != 0u) {
+        (void)memcpy(ctx->iv, iv, sizeof(ctx->iv));
+    }
 }
 
 void UAES_CBC_SimpleEncrypt(const uint8_t *key,
@@ -1210,7 +1212,9 @@ static void Cipher(const UAES_AES_Ctx_t *ctx,
                    const uint8_t input[16u],
                    uint8_t output[16u])
 {
-    (void)memcpy(output, input, 16u);
+    if (output != input) {
+        (void)memcpy(output, input, 16u);
+    }
 #if UAES_KEY_CONFIG
     // Add the First round key to the state before starting the rounds.
     AddRoundKey(ctx, 0, output);
@@ -1492,7 +1496,9 @@ static void InvCipher(const UAES_AES_Ctx_t *ctx,
     RoundKey_t round_key;
     InitRoundKey(ctx, &round_key);
 #endif
-    (void)memcpy(output, input, 16u);
+    if (output != input) {
+        (void)memcpy(output, input, 16u);
+    }
     // It is 10 for 128-bit key, 12 for 192-bit key, and 14 for 256-bit key.
     uint8_t num_rounds = ctx->keysize_word + 6u;
     // The decryption process is the reverse of encrypting process.
