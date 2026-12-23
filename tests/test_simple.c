@@ -1817,38 +1817,38 @@ static void TestCcmTagBoundaries(void)
     UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u, 0u, 0u, 16u);
     UAES_CCM_GenerateTag(&ctx, tag, 16u);
     CheckCondition(UAES_CCM_VerifyTag(&ctx, tag, 16u), "CCM context recovery");
+    // RFC 3610 section 2.2. Init encodes the AAD length without reading the AAD.
+    static const struct {
+        size_t len;
+        uint8_t prefix_len;
+        uint8_t prefix[10u];
+    } cases[] = {
+        { 0xFEFFu, 2u, { 0xFEu, 0xFFu } },
+        { 0xFF00u, 6u, { 0xFFu, 0xFEu, 0u, 0u, 0xFFu, 0u } },
+        { 0xFFFFu, 6u, { 0xFFu, 0xFEu, 0u, 0u, 0xFFu, 0xFFu } },
 #if SIZE_MAX >= UINT32_MAX
-    // White-box length-field check; no giant AAD buffer is needed for Init.
-    UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u, 1u, 0u, 16u);
-    uint8_t expected_cbc[16u];
-    (void)memcpy(expected_cbc, ctx.cbc_buf, sizeof(expected_cbc));
-    expected_cbc[1u] ^= 1u; // Undo the two-byte encoding of aad_len == 1.
-    const uint8_t length_field[6u] = {
-        0xFFu, 0xFEu, 0xFFu, 0xFFu, 0xFFu, 0xFFu
-    };
-    for (size_t i = 0u; i < sizeof(length_field); ++i) {
-        expected_cbc[i] ^= length_field[i];
-    }
-    UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u,
-                  (size_t)UINT32_MAX, 0u, 16u);
-    CheckData(expected_cbc, ctx.cbc_buf, sizeof(expected_cbc),
-              "CCM four-byte AAD length maximum");
+        { UINT32_MAX, 6u, { 0xFFu, 0xFEu, 0xFFu, 0xFFu, 0xFFu, 0xFFu } },
+#endif
 #if SIZE_MAX > UINT32_MAX
-    UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u, 1u, 0u, 16u);
-    (void)memcpy(expected_cbc, ctx.cbc_buf, sizeof(expected_cbc));
-    expected_cbc[1u] ^= 1u;
-    const uint8_t wide_length_field[10u] = {
-        0xFFu, 0xFFu, 0u, 0u, 0u, 1u, 0u, 0u, 0u, 0u
+        { (size_t)UINT32_MAX + 1u, 10u,
+          { 0xFFu, 0xFFu, 0u, 0u, 0u, 1u, 0u, 0u, 0u, 0u } },
+#endif
     };
-    for (size_t i = 0u; i < sizeof(wide_length_field); ++i) {
-        expected_cbc[i] ^= wide_length_field[i];
+    UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u, 1u, 0u, 16u);
+    uint8_t base[16u];
+    (void)memcpy(base, ctx.cbc_buf, sizeof(base));
+    base[1u] ^= 1u; // Undo the two-byte encoding of aad_len == 1.
+    for (size_t i = 0u; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        uint8_t expected[16u];
+        (void)memcpy(expected, base, sizeof(expected));
+        for (size_t j = 0u; j < cases[i].prefix_len; ++j) {
+            expected[j] ^= cases[i].prefix[j];
+        }
+        UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u,
+                      cases[i].len, 0u, 16u);
+        CheckData(expected, ctx.cbc_buf, sizeof(expected), "CCM AAD length prefix");
+        CheckCondition(ctx.aad_byte_pos == cases[i].prefix_len, "CCM AAD prefix position");
     }
-    UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u,
-                  (size_t)UINT32_MAX + 1u, 0u, 16u);
-    CheckData(expected_cbc, ctx.cbc_buf, sizeof(expected_cbc),
-              "CCM eight-byte AAD length minimum");
-#endif
-#endif
 }
 #endif
 

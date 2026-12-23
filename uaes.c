@@ -753,20 +753,22 @@ void UAES_CCM_Init(UAES_CCM_Ctx_t *ctx,
         if (aad_len < 0xFF00u) {
             ctx->aad_byte_pos = 0u;
             aad_len_bytes = 2u;
-        } else if (aad_len <= UINT32_MAX) {
-            ctx->cbc_buf[0] ^= 0xFFu;
-            ctx->cbc_buf[1] ^= 0xFEu;
-            ctx->aad_byte_pos = 2u;
-            aad_len_bytes = 4u;
-        } else {
+#if defined(SIZE_MAX) && defined(UINT32_MAX) && (SIZE_MAX > UINT32_MAX)
+        } else if (aad_len > UINT32_MAX) {
             ctx->cbc_buf[0] ^= 0xFFu;
             ctx->cbc_buf[1] ^= 0xFFu;
             ctx->aad_byte_pos = 2u;
             aad_len_bytes = 8u;
+#endif
+        } else {
+            ctx->cbc_buf[0] ^= 0xFFu;
+            ctx->cbc_buf[1] ^= 0xFEu;
+            ctx->aad_byte_pos = 2u;
+            aad_len_bytes = 4u;
         }
         tmp = aad_len;
         for (uint8_t i = 0u; i < aad_len_bytes; ++i) {
-            // Also encode eight-byte fields safely when size_t is narrower.
+            // Emit leading zeros when the length field is wider than size_t.
             ctx->cbc_buf[ctx->aad_byte_pos + aad_len_bytes - 1u - i] ^= (uint8_t)tmp;
             tmp >>= 8u;
         }
