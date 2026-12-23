@@ -491,6 +491,51 @@ static void TestCfb1Case(const uint8_t *KEY,
     CheckData(pt, result, (bit_len + 7u) / 8u, "UAES_CFB1_SimpleDecrypt");
 }
 
+static void TestCfb1Long(size_t key_len, uint8_t last_plain)
+{
+    // OpenSSL AES-CFB1 decryption of 256 zero bytes followed by 0xA5,
+    // with a zero IV and key 00,01,..., yields 256 FF bytes and last_plain.
+    uint8_t key[32u];
+    const uint8_t iv[16u] = { 0u };
+    uint8_t plain[257u];
+    uint8_t cipher[257u] = { 0u };
+    uint8_t result[257u];
+    UAES_CFB1_Ctx_t ctx;
+    for (size_t i = 0u; i < key_len; ++i) {
+        key[i] = (uint8_t)i;
+    }
+    memset(plain, 0xFF, sizeof(plain));
+    plain[256u] = last_plain;
+
+    // Only the MSB of byte 256 should change between 2048 and 2049 bits.
+    memset(result, 0x35, sizeof(result));
+    UAES_CFB1_Init(&ctx, key, key_len, iv);
+    UAES_CFB1_Encrypt(&ctx, plain, result, 2048u);
+    cipher[256u] = 0x35u;
+    CheckData(cipher, result, sizeof(result), "CFB1 encrypt 2048 bits");
+
+    memset(result, 0x35, sizeof(result));
+    UAES_CFB1_SimpleEncrypt(key, key_len, iv, plain, result, 2049u);
+    cipher[256u] = 0xB5u;
+    CheckData(cipher, result, sizeof(result), "CFB1 encrypt 2049 bits");
+
+    cipher[256u] = 0xA5u;
+    memcpy(result, cipher, sizeof(result));
+    UAES_CFB1_Init(&ctx, key, key_len, iv);
+    UAES_CFB1_Decrypt(&ctx, result, result, 2056u);
+    CheckData(plain, result, sizeof(result), "CFB1 decrypt 2056 bits in place");
+
+    memcpy(result, plain, sizeof(result));
+    UAES_CFB1_Init(&ctx, key, key_len, iv);
+    UAES_CFB1_Encrypt(&ctx, result, result, 2056u);
+    CheckData(cipher, result, sizeof(result), "CFB1 encrypt 2056 bits in place");
+
+    memset(result, 0xDA, sizeof(result));
+    UAES_CFB1_SimpleDecrypt(key, key_len, iv, cipher, result, 2049u);
+    plain[256u] = 0x5Au;
+    CheckData(plain, result, sizeof(result), "CFB1 decrypt 2049 bits");
+}
+
 static void TestCfb1(void)
 {
 #if UAES_ENABLE_128
@@ -532,12 +577,15 @@ static void TestCfb1(void)
 #endif
 #if UAES_ENABLE_256
     TestCfb1Case(KEY256, sizeof(KEY256), IV256, PT256, CT256);
+    TestCfb1Long(sizeof(KEY256), 0x70u);
 #endif
 #if UAES_ENABLE_192
     TestCfb1Case(KEY192, sizeof(KEY192), IV192, PT192, CT192);
+    TestCfb1Long(sizeof(KEY192), 0x01u);
 #endif
 #if UAES_ENABLE_128
     TestCfb1Case(KEY128, sizeof(KEY128), IV128, PT128, CT128);
+    TestCfb1Long(sizeof(KEY128), 0x31u);
 #endif
 }
 
