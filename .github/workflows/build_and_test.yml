@@ -40,6 +40,15 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 2
 
+      - name: Check empty CBC calls and in-place AES copies
+        run: |
+          for layout in 0 1; do
+            flags=(-std=c99 -Os -Wall -Wextra -Werror -I. -DUAES_32BIT_CONFIG=$layout)
+            gcc "${flags[@]}" -fno-builtin -Dmemcpy=UAES_TestMemcpy -c uaes.c -o build/cbc.o
+            gcc "${flags[@]}" tests/test_cbc_zero_length.c build/cbc.o -o build/test_cbc_zero_length
+            build/test_cbc_zero_length
+          done
+
   sanitizers:
     name: Clang ASan and UBSan
     runs-on: ubuntu-24.04
