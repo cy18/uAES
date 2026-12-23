@@ -63,34 +63,68 @@ target_link_libraries(your_target uaes)
    - For CCM and GCM modes, use `UAES_XXX_AddAad` to add optionally AAD data.
    - Use `UAES_XXX_Encrypt` or `UAES_XXX_Decrypt` to encrypt/decrypt data in chunks.
    - For CCM and GCM, use `UAES_XXX_GenerateTag` to generate the authentication tag or use `UAES_XXX_VerifyTag` to verify the authentication tag.
-6. Example (using AES-128-CTR mode):
+
+### CTR messages and chunks
+
+Use a different counter block for every block encrypted under the same key,
+including across messages ([NIST SP 800-38A, Appendix B](https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-38a.pdf#page=25)).
+uAES zero-pads the nonce on the right to 16 bytes and increments the full
+counter in big-endian order. Different nonce lengths can produce the same
+initial counter.
+
+One allocation scheme is to fix the nonce length per key, assign a unique
+nonce to each message and stop before a carry reaches the nonce. For example,
+a 15-byte nonce leaves room for 256 blocks (4096 bytes) **per message**,
+including all chunks. The application must enforce this limit. See
+[`UAES_CTR_Init`](uaes.h) for other lengths.
+
+Use a single context for all chunks in one direction. Each `Simple` call
+restarts the counter. This example encrypts once and decrypts the resulting
+ciphertext in place, splitting the first block after five bytes.
 
 ```c
-    const uint8_t KEY[16] = { /* Key bytes */ };
-    const uint8_t NONCE[11] = { /* Nonce bytes */ };
-    const uint8_t DATA[64] = { /* Data bytes */ };
+#include "uaes.h"
+#include <string.h>
 
-    // Use the context-free API to encrypt data in one shot.
-    uint8_t result[64];
-    UAES_CTR_SimpleEncrypt(KEY, 16u, NONCE, 11u, DATA, result, sizeof(DATA));
-
-    // Use the context-based API to decrypt data in chunks.
-    uint8_t chunk[16u];
+int main(void)
+{
+    // Fixed test inputs only. Applications must provision a key and unique nonces.
+    const uint8_t key[16] = { 0 };
+    const uint8_t nonce[11] = { 0 };
+    const uint8_t plain[] = "One message in two chunks";
+    uint8_t data[sizeof(plain) - 1u];
     UAES_CTR_Ctx_t ctx;
-    UAES_CTR_Init(&ctx, KEY, 16u, NONCE, 11u);
-    for (size_t i = 0; i < sizeof(DATA); i += 16u) {
-        UAES_CTR_Decrypt(&ctx, DATA + i, chunk, 16u);
-        // Do something with the encrypted data, such as sending it over the UART.
-    }
 
+    UAES_CTR_SimpleEncrypt(key, sizeof(key), nonce, sizeof(nonce),
+                           plain, data, sizeof(data));
+    UAES_CTR_Init(&ctx, key, sizeof(key), nonce, sizeof(nonce));
+    UAES_CTR_Decrypt(&ctx, data, data, 5u);
+    UAES_CTR_Decrypt(&ctx, data + 5u, data + 5u, sizeof(data) - 5u);
+    return memcmp(data, plain, sizeof(data)) != 0;
+}
 ```
+
+### Input and output buffers
+
+Prefer disjoint data ranges or exact in-place use (`input == output`).
+These rules apply to encryption and decryption, including the `Simple` APIs.
+
+| Modes | Partial overlap within one buffer |
+| --- | --- |
+| ECB, CBC | Avoid both directions. Block copies can overlap even if output starts earlier. |
+| CFB, CFB1, OFB, CTR, CCM | Output must start before input. Writing ahead can destroy unread input. |
+| GCM | Use separate ranges or exact in-place operation. |
+
+Keep context storage separate from data. For CCM and GCM, keep the tag
+separate from the data and wait for successful verification before using
+any decrypted bytes.
 
 ## Mode Selection
 
 Here are some recommendations if you are not sure which mode to use:
 
 - If you need to communicate with other devices, use the mode that the other device supports.
-- If you just need to encrypt/decrypt data, use CTR mode or OFB mode.
+- CTR and OFB provide confidentiality only. If the protocol requires authentication, use an authenticated mode or a separate authentication mechanism.
   - CTR mode is more popular than OFB mode.
   - CTR mode supports random access, which means you can decrypt any part of the data without decrypting the previous parts. It also supports parallel encryption/decryption (not implemented in this library).
   - The OFB mode is simpler. In this library, the OFB mode cost slightly less RAM, Flash, and CPU time. If you just hit the RAM or Flash limit, you can consider using the OFB mode.
