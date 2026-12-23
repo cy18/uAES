@@ -1805,6 +1805,37 @@ static void TestCcmTagBoundaries(void)
 #endif
 
 #if UAES_ENABLE_GCM
+static void TestGcmEmptyIv(void)
+{
+    const uint8_t iv[12u] = { 0u };
+    uint8_t original[16u];
+    uint8_t tag[16u];
+    uint8_t output = 0xA5u;
+    UAES_GCM_Ctx_t ctx;
+    UAES_GCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, iv, sizeof(iv));
+    UAES_GCM_GenerateTag(&ctx, original, sizeof(original));
+    UAES_GCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, NULL, 0u);
+    CheckCondition(!UAES_GCM_VerifyTag(&ctx, original, sizeof(original)),
+                   "GCM empty IV invalidates previous state");
+    (void)memset(tag, 0xA5, sizeof(tag));
+    UAES_GCM_AddAad(&ctx, NULL, 1u);
+    UAES_GCM_Encrypt(&ctx, NULL, &output, 1u);
+    UAES_GCM_Decrypt(&ctx, NULL, &output, 1u);
+    UAES_GCM_GenerateTag(&ctx, tag, sizeof(tag));
+    UAES_GCM_SimpleEncrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, NULL, 0u,
+                           NULL, 1u, NULL, &output, 1u, tag, sizeof(tag));
+    CheckCondition(!UAES_GCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
+                       NULL, 0u, NULL, 1u, NULL, &output, 1u, NULL, sizeof(tag)),
+                   "GCM empty IV rejects decryption");
+    CheckCondition(output == 0xA5u, "GCM empty IV leaves output unchanged");
+    for (size_t i = 0u; i < sizeof(tag); ++i) {
+        CheckCondition(tag[i] == 0xA5u, "GCM empty IV leaves tag unchanged");
+    }
+    UAES_GCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, iv, sizeof(iv));
+    CheckCondition(UAES_GCM_VerifyTag(&ctx, original, sizeof(original)),
+                   "GCM valid Init restores context");
+}
+
 static void TestGcmTagBoundaries(void)
 {
     const uint8_t iv[12u] = { 0u };
@@ -1936,6 +1967,7 @@ void UAES_TestSimple(size_t *p_pass_num, size_t *p_fail_num)
 #endif
 #if UAES_ENABLE_GCM
     TestGcm();
+    TestGcmEmptyIv();
     TestGcmTagBoundaries();
 #endif
     *p_pass_num = s_pass_num;
