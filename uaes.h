@@ -233,9 +233,8 @@ extern void UAES_ECB_Init(UAES_ECB_Ctx_t *ctx,
  *
  * The data length must be a multiple of 16 bytes. Otherwise, the result is
  * undefined.
- * It is allowed for input and output to point to the same buffer, but the
- * output must not be before the input in a same buffer. Otherwise the input
- * will be overwritten before it is read.
+ * Use disjoint buffers or exactly the same input and output pointer.
+ * Avoid partial overlap in either direction for block operations.
  *
  * @param ctx The ECB context to use.
  * @param input The data to encrypt.
@@ -342,9 +341,8 @@ extern void UAES_CBC_Init(UAES_CBC_Ctx_t *ctx,
  * However, the length of each block must be a multiple of 16 bytes. Otherwise,
  * the result is undefined.
  *
- * Overlapping the input and output is allowed. However, if they are in the same
- * buffer, the output must not be before the input. Otherwise, the input will be
- * overwritten before it is read.
+ * Use disjoint buffers or exactly the same input and output pointer.
+ * Avoid partial overlap in either direction for block operations.
  *
  * @param ctx The CBC context to use.
  * @param input The data to encrypt.
@@ -377,6 +375,9 @@ extern void UAES_CBC_SimpleEncrypt(const uint8_t *key,
 
 /**
  * @brief Decrypt data using AES CBC mode.
+ *
+ * The length and buffer rules of UAES_CBC_Encrypt apply here.
+ *
  * @param ctx The CBC context to use.
  * @param input The data to decrypt.
  * @param output The buffer to write the decrypted data to.
@@ -468,10 +469,9 @@ extern void UAES_CFB_Init(UAES_CFB_Ctx_t *ctx,
  *
  * This function can be called multiple times to process multiple blocks.
  *
- * It is allowed for the input and output to overlap. However, the output should
- * not be before the input in a same buffer. This is because the function
- * process the data byte by byte. If the output is before the input, the input
- * will be overwritten before it is read.
+ * Disjoint buffers and exact in-place use (input == output) are allowed.
+ * For partial overlap within one buffer, output must start before input.
+ * Starting output later can overwrite unread input.
  *
  * Example:
  *   uint8_t buf[256u];
@@ -590,10 +590,9 @@ extern void UAES_CFB1_Init(UAES_CFB1_Ctx_t *ctx,
  * is given in bits. The bit order is from MSB to LSB. Thus, if the data length
  * is not a multiple of 8, the lower bits of the last byte will be ignored.
  *
- * It is allowed for the input and output to overlap. However, the output should
- * not be before the input in a same buffer. This is because the function
- * process the data bit by bit. If the output is before the input, the input
- * will be overwritten before it is read.
+ * Disjoint buffers and exact in-place use (input == output) are allowed.
+ * For partial overlap within one buffer, output must start before input.
+ * Starting output later can overwrite unread input.
  *
  * To simplify the implementation, the unprocessed bits in OUTPUT buffer are
  * ignored. Assuming the the result of encryption is the same as the input,
@@ -706,10 +705,9 @@ extern void UAES_OFB_Init(UAES_OFB_Ctx_t *ctx,
  *
  * This function can be called multiple times to process multiple blocks.
  *
- * It is allowed for the input and output to overlap. However, the output should
- * not be before the input in a same buffer. This is because the function
- * process the data byte by byte. If the output is before the input, the input
- * will be overwritten before it is read.
+ * Disjoint buffers and exact in-place use (input == output) are allowed.
+ * For partial overlap within one buffer, output must start before input.
+ * Starting output later can overwrite unread input.
  *
  * Example:
  *   uint8_t buf[256u];
@@ -791,21 +789,24 @@ typedef struct {
 /**
  * @brief Initialize the context for AES CTR mode.
  *
- * The CTR mode is recommended for most uses. There are many advantages to using
- * CTR mode, including:
- * - It is generally considered secure.
- * - It is a stream cipher, so it does not require padding.
- * - It only requires the encryption cipher of AES, thus not only faster than
- *  CBC, but also requires less code space.
- * It is worth noting that CTR mode need a nonce at initialization. There is no
- * need to keep the nonce secret, but the nonce should NEVER be reused with the
- * same key. The nonce length is in range 0~15 and the recommended length
- * is 8 bytes.
+ * CTR provides confidentiality without padding or authentication. Init
+ * copies the nonce into the first nonce_len bytes of the 16-byte counter
+ * and fills the rest with zeros. The length is not encoded. Each subsequent
+ * block increments the entire counter as a big-endian integer.
+ *
+ * The caller must keep all counter blocks distinct across all messages
+ * encrypted with one key (NIST SP 800-38A, Appendix B). One way is to fix
+ * nonce_len per key, use a unique nonce for each message and stop before
+ * a carry reaches the nonce. For n nonce bytes, this permits at most
+ * 2^(8 * (16 - n)) blocks per message, counting a partial final block.
+ * For n = 15 the limit is 256 blocks (4096 bytes) across all chunks.
+ * A zero-length nonce always starts at zero and cannot distinguish messages.
+ * The library does not enforce these allocation rules.
  *
  * @param ctx The context to initialize.
  * @param key The key to use.
  * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
- * @param nonce The nonce to use. A same nonce/key pair must not be reused.
+ * @param nonce Public message nonce. Use the same nonce to decrypt that message.
  * @param nonce_len The length of the nonce in bytes. It must be between 0~15.
  */
 extern void UAES_CTR_Init(UAES_CTR_Ctx_t *ctx,
@@ -817,12 +818,13 @@ extern void UAES_CTR_Init(UAES_CTR_Ctx_t *ctx,
 /**
  * @brief Encrypt data using AES CTR mode.
  *
- * As a stream cipher, this function can be called multiple times to process
- * multiple blocks of arbitrary length.
- * It is allowed for the input and output to overlap. However, the output should
- * not be before the input in a same buffer. This is because the function
- * process the data byte by byte. If the output is before the input, the input
- * will be overwritten before it is read.
+ * Keep one context across all chunks of a message. Each Init or Simple
+ * call starts again at the initial counter, even after a partial block.
+ *
+ * Disjoint buffers and exact in-place use (input == output) are allowed.
+ * For partial overlap within one buffer, output must start before input.
+ * Starting output later can overwrite unread input.
+ *
  * Example:
  *   uint8_t buf[256u];
  *   UAES_CTR_Encrypt(&ctx, buf, buf, 256u); Legal
@@ -846,7 +848,7 @@ extern void UAES_CTR_Encrypt(UAES_CTR_Ctx_t *ctx,
  *
  * @param key The key to use.
  * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
- * @param nonce The nonce to use. A same nonce/key pair must not be reused.
+ * @param nonce A unique nonce for this message. See UAES_CTR_Init.
  * @param nonce_len The length of the nonce in bytes. It must be between 0~15.
  * @param input The data to encrypt.
  * @param output The buffer to write the encrypted data to.
@@ -884,7 +886,7 @@ extern void UAES_CTR_Decrypt(UAES_CTR_Ctx_t *ctx,
  *
  * @param key The key to use.
  * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
- * @param nonce The nonce to use. A same nonce/key pair must not be reused.
+ * @param nonce The nonce used to encrypt this message.
  * @param nonce_len The length of the nonce in bytes. It must be between 0~15.
  * @param input The data to decrypt.
  * @param output The buffer to write the decrypted data to.
@@ -986,9 +988,9 @@ extern void UAES_CCM_AddAad(UAES_CCM_Ctx_t *ctx,
  * data_len given in UAES_CCM_Init. Otherwise, the authentication will
  * fail.
  *
- * The input and output can overlap. However, if they are in the same
- * buffer, the output must not be before the input. Otherwise, the input
- * will be overwritten before it is read.
+ * Prefer disjoint buffers or exact in-place use (input == output). If the
+ * data ranges partially overlap, output must start before input to avoid
+ * overwriting unread bytes. Keep the tag separate from both data ranges.
  *
  * @param ctx The CCM context to use.
  * @param input The data to encrypt.
@@ -1186,6 +1188,8 @@ extern void UAES_GCM_AddAad(UAES_GCM_Ctx_t *ctx,
  * This function can be called multiple times to process multiple blocks. Note
  * that only one of UAES_GCM_Encrypt and UAES_GCM_Decrypt can be called for one
  * context. If both are called, the result is undefined.
+ * Use disjoint buffers or exactly the same input and output pointer.
+ * Keep the tag separate from both data ranges.
  *
  * @param ctx The GCM context to use.
  * @param input The data to encrypt.
@@ -1249,7 +1253,7 @@ extern bool UAES_GCM_VerifyTag(const UAES_GCM_Ctx_t *ctx,
 /**
  * @brief Simple function for encrypting and generating tag using GCM mode.
  *
- * Tag length restrictions and short-tag limits in UAES_GCM_Init apply here.
+ * Follow the tag limits in UAES_GCM_Init and buffer rules in UAES_GCM_Encrypt.
  * An empty IV or invalid tag length leaves output and tag unchanged.
  * @param key The key to use.
  * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
