@@ -1,1 +1,3 @@
 *.html linguist-detectable=false
+tests/wycheproof/*.json -text
+tests/wycheproof/LICENSE -text
