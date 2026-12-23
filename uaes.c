@@ -937,6 +937,11 @@ void UAES_GCM_Init(UAES_GCM_Ctx_t *ctx,
                    size_t iv_len)
 {
     (void)memset(ctx, 0, sizeof(UAES_GCM_Ctx_t));
+    // A zero keysize_word marks an invalid context until the next Init.
+    if (iv_len == 0u) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return;
+    }
     InitAesCtx(&ctx->aes_ctx, key, key_len);
 
     // Compute the hash key by encrypting a zero vector with AES cipher
@@ -972,6 +977,10 @@ void UAES_GCM_Init(UAES_GCM_Ctx_t *ctx,
 
 void UAES_GCM_AddAad(UAES_GCM_Ctx_t *ctx, const uint8_t *aad, size_t len)
 {
+    if (ctx->aes_ctx.keysize_word == 0u) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return;
+    }
     // To simplify the implementation, there would be an redundant Ghash(0) at
     // the beginning of the GCM. However, since the result of Ghash(0) is still
     // 0, it does not affect the result.
@@ -1004,7 +1013,7 @@ void UAES_GCM_GenerateTag(const UAES_GCM_Ctx_t *ctx,
                           uint8_t *tag,
                           size_t tag_len)
 {
-    if (!GCM_IsTagLengthValid(tag_len)) {
+    if ((ctx->aes_ctx.keysize_word == 0u) || !GCM_IsTagLengthValid(tag_len)) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
         return;
     }
@@ -1050,7 +1059,7 @@ bool UAES_GCM_VerifyTag(const UAES_GCM_Ctx_t *ctx,
                         const uint8_t *tag,
                         size_t tag_len)
 {
-    if (!GCM_IsTagLengthValid(tag_len)) {
+    if ((ctx->aes_ctx.keysize_word == 0u) || !GCM_IsTagLengthValid(tag_len)) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
         return false;
     }
@@ -1071,7 +1080,7 @@ void UAES_GCM_SimpleEncrypt(const uint8_t *key,
                             uint8_t *tag,
                             size_t tag_len)
 {
-    if (!GCM_IsTagLengthValid(tag_len)) {
+    if ((iv_len == 0u) || !GCM_IsTagLengthValid(tag_len)) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
         return;
     }
@@ -1094,7 +1103,7 @@ bool UAES_GCM_SimpleDecrypt(const uint8_t *key,
                             const uint8_t *tag,
                             size_t tag_len)
 {
-    if (!GCM_IsTagLengthValid(tag_len)) {
+    if ((iv_len == 0u) || !GCM_IsTagLengthValid(tag_len)) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
         return false;
     }
@@ -1155,6 +1164,10 @@ static void GCM_Xcrypt(UAES_GCM_Ctx_t *ctx,
                        uint8_t *output,
                        bool encrypt)
 {
+    if (ctx->aes_ctx.keysize_word == 0u) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return;
+    }
     uint8_t key_stream[16u];
     // Generate the key stream as it is not stored in the context.
     Cipher(&ctx->aes_ctx, ctx->counter, key_stream);

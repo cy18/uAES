@@ -1138,10 +1138,10 @@ typedef struct {
  * mode. Further more, it supports parallel processing both encryption and
  * authentication. However, GCM has larger code size than CCM.
  *
- * The GCM mode need an initialization vector (IV) at initialization. The IV is
- * generally considered public information. However, the IV should NEVER be
- * reused with the same key. There is no requirement on the length of the IV for
- * GCM mode. However, it is HIGHLY recommended to use a 12-byte (96-bit)  IV.
+ * Use a nonempty IV, preferably 12 bytes (96 bits). Never reuse an IV with
+ * the same key. An empty IV invalidates the context, including any previous
+ * initialization. Until a successful Init, AddAad, Encrypt, Decrypt and
+ * GenerateTag do nothing and VerifyTag returns false.
  *
  * Supported tag lengths are 4, 8, 12, 13, 14, 15 and 16 bytes (NIST SP 800-38D,
  * Section 5.2.1.2). Prefer 16 bytes. Using 4 or 8 bytes requires the message
@@ -1250,7 +1250,7 @@ extern bool UAES_GCM_VerifyTag(const UAES_GCM_Ctx_t *ctx,
  * @brief Simple function for encrypting and generating tag using GCM mode.
  *
  * Tag length restrictions and short-tag limits in UAES_GCM_Init apply here.
- * Invalid tag lengths leave output and tag unchanged.
+ * An empty IV or invalid tag length leaves output and tag unchanged.
  * @param key The key to use.
  * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
  * @param iv The initialization vector to use.
@@ -1279,9 +1279,9 @@ extern void UAES_GCM_SimpleEncrypt(const uint8_t *key,
  * @brief Simple function for decrypting and verifying tag using GCM mode.
  *
  * All the rules of UAES_GCM_SimpleEncrypt apply here.
- * Invalid tag lengths return false without reading input or tag and leave
- * output unchanged. For valid lengths, a mismatching tag returns false and
- * clears data_len bytes of output, including for in-place decryption. Always
+ * An empty IV or invalid tag length returns false without reading input or
+ * tag and leaves output unchanged. For valid lengths, a tag mismatch returns
+ * false and clears data_len bytes of output even for in-place use. Always
  * check the return value before using output. Use the trusted expected length
  * described in UAES_GCM_Init.
  *
