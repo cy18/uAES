@@ -16,6 +16,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  wycheproof:
+    name: Wycheproof
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Check both AES layouts and run Clang ASan and UBSan
+        run: python3 tests/check_wycheproof.py
+
   configurations:
     name: GCC configuration matrix
     runs-on: ubuntu-24.04
