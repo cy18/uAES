@@ -519,7 +519,7 @@ static void CFB1_Xcrypt(UAES_CFB1_Ctx_t *ctx,
 {
     uint8_t cipher_block[16u];
     for (size_t i = 0u; i < bit_len; ++i) {
-        uint8_t byte_pos = (uint8_t)(i / 8u);
+        size_t byte_pos = i / 8u;
         uint8_t bit_mask = (uint8_t)(1u << (7u - (i % 8u)));
         uint8_t ct_bit = 0u;
         // Generate the cipher block.
