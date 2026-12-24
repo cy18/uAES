@@ -1,5 +1,6 @@
 /* Host-only fixture reader for check_wycheproof.py. */
 #include "uaes.h"
+#include "test_key.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,7 +48,8 @@ static void Prefill(uint8_t *out, const Field *expected)
 static bool CheckAead(const Case *v, bool ccm)
 {
     uint8_t out[sizeof(v->msg.data)], tag[16];
-    if ((v->key.len != 16 && v->key.len != 24 && v->key.len != 32)
+    UAES_AES_Ctx_t aes;
+    if (!InitTestKey(&aes, v->key.data, v->key.len)
         || v->tag.len > sizeof(tag)
         || (ccm && v->iv.len > UINT8_MAX)) {
         return false;
@@ -55,16 +57,17 @@ static bool CheckAead(const Case *v, bool ccm)
     if (v->valid) {
         Prefill(out, &v->ct);
         Prefill(tag, &v->tag);
+        bool encrypted;
         if (ccm) {
-            UAES_CCM_SimpleEncrypt(v->key.data, v->key.len, v->iv.data,
+            encrypted = UAES_CCM_SimpleEncrypt(&aes, v->iv.data,
                 (uint8_t)v->iv.len, v->aad.data, v->aad.len, v->msg.data,
                 out, v->msg.len, tag, (uint8_t)v->tag.len);
         } else {
-            UAES_GCM_SimpleEncrypt(v->key.data, v->key.len, v->iv.data,
+            encrypted = UAES_GCM_SimpleEncrypt(&aes, v->iv.data,
                 v->iv.len, v->aad.data, v->aad.len, v->msg.data,
                 out, v->msg.len, tag, v->tag.len);
         }
-        if (v->msg.len != v->ct.len || memcmp(out, v->ct.data, v->ct.len)
+        if (!encrypted || v->msg.len != v->ct.len || memcmp(out, v->ct.data, v->ct.len)
             || memcmp(tag, v->tag.data, v->tag.len)) {
             return false;
         }
@@ -73,11 +76,11 @@ static bool CheckAead(const Case *v, bool ccm)
     Prefill(out, &v->msg);
     bool ok;
     if (ccm) {
-        ok = UAES_CCM_SimpleDecrypt(v->key.data, v->key.len, v->iv.data,
+        ok = UAES_CCM_SimpleDecrypt(&aes, v->iv.data,
             (uint8_t)v->iv.len, v->aad.data, v->aad.len, v->ct.data, out,
             v->ct.len, v->tag.data, (uint8_t)v->tag.len);
     } else {
-        ok = UAES_GCM_SimpleDecrypt(v->key.data, v->key.len, v->iv.data,
+        ok = UAES_GCM_SimpleDecrypt(&aes, v->iv.data,
             v->iv.len, v->aad.data, v->aad.len, v->ct.data, out,
             v->ct.len, v->tag.data, v->tag.len);
     }

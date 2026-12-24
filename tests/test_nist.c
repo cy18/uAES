@@ -26,6 +26,7 @@
  */
 
 #include "uaes.h"
+#include "test_key.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -55,6 +56,7 @@ typedef struct TestCaseStruct {
     TestType_t type;
     size_t key_len;
     uint8_t key[256u];
+    UAES_AES_Ctx_t aes;
     size_t iv_len;
     uint8_t iv[256u];
     size_t aad_len;
@@ -647,16 +649,15 @@ static bool CheckReturnValue(TestCase_t *p_test, bool expect, bool ret)
 }
 
 static bool CheckInput(TestCase_t *p_test,
-                       bool key,
                        bool iv,
                        bool plain_text,
                        bool ptm16,
                        bool cipher_text,
                        bool tag)
 {
-    if (key && ((p_test->key_len == 0u))) {
+    if (!InitTestKey(&p_test->aes, p_test->key, p_test->key_len)) {
         if (p_test->error_msg == NULL) {
-            p_test->error_msg = "Key is empty";
+            p_test->error_msg = "Unsupported vector key size";
         }
         return false;
     }
@@ -696,45 +697,50 @@ static bool CheckInput(TestCase_t *p_test,
 static void TestEcb(TestCase_t *p_test)
 {
     uint8_t result[1024u];
-    if (!CheckInput(p_test, true, false, true, true, true, false)) {
+    if (!CheckInput(p_test, false, true, true, true, false)) {
         return;
     }
-    UAES_ECB_SimpleEncrypt(p_test->key,
-                           p_test->key_len,
-                           p_test->plain_text,
-                           result,
-                           p_test->plain_text_len);
+    if (!UAES_ECB_Encrypt(&p_test->aes,
+                          p_test->plain_text,
+                          result,
+                          p_test->plain_text_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckCipherText(p_test, result);
-    UAES_ECB_SimpleDecrypt(p_test->key,
-                           p_test->key_len,
-                           p_test->cipher_text,
-                           result,
-                           p_test->cipher_text_len);
+    if (!UAES_ECB_Decrypt(&p_test->aes,
+                          p_test->cipher_text,
+                          result,
+                          p_test->cipher_text_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckPlainText(p_test, result);
 }
 
 static void TestEcbMct(TestCase_t *p_test)
 {
     uint8_t result[1024u];
-    if (!CheckInput(p_test, true, false, true, true, true, false)) {
+    if (!CheckInput(p_test, false, true, true, true, false)) {
         return;
     }
     memcpy(result, p_test->plain_text, p_test->plain_text_len);
     for (size_t i = 0; i < 1000; ++i) {
-        UAES_ECB_SimpleEncrypt(p_test->key,
-                               p_test->key_len,
-                               result,
-                               result,
-                               p_test->plain_text_len);
+        if (!UAES_ECB_Encrypt(&p_test->aes, result, result, p_test->plain_text_len)) {
+            p_test->error_msg = "Rejected vector parameters";
+            return;
+        }
     }
     CheckCipherText(p_test, result);
     memcpy(result, p_test->cipher_text, p_test->cipher_text_len);
     for (size_t i = 0; i < 1000; ++i) {
-        UAES_ECB_SimpleDecrypt(p_test->key,
-                               p_test->key_len,
-                               result,
-                               result,
-                               p_test->cipher_text_len);
+        if (!UAES_ECB_Decrypt(&p_test->aes,
+                              result,
+                              result,
+                              p_test->cipher_text_len)) {
+            p_test->error_msg = "Rejected vector parameters";
+            return;
+        }
     }
     CheckPlainText(p_test, result);
 }
@@ -742,28 +748,32 @@ static void TestEcbMct(TestCase_t *p_test)
 static void TestCbc(TestCase_t *p_test)
 {
     uint8_t result[1024u];
-    if (!CheckInput(p_test, true, true, true, true, true, false)) {
+    if (!CheckInput(p_test, true, true, true, true, false)) {
         return;
     }
-    UAES_CBC_SimpleEncrypt(p_test->key,
-                           p_test->key_len,
-                           p_test->iv,
-                           p_test->plain_text,
-                           result,
-                           p_test->plain_text_len);
+    if (!UAES_CBC_SimpleEncrypt(&p_test->aes,
+                                p_test->iv,
+                                p_test->plain_text,
+                                result,
+                                p_test->plain_text_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckCipherText(p_test, result);
-    UAES_CBC_SimpleDecrypt(p_test->key,
-                           p_test->key_len,
-                           p_test->iv,
-                           p_test->cipher_text,
-                           result,
-                           p_test->cipher_text_len);
+    if (!UAES_CBC_SimpleDecrypt(&p_test->aes,
+                                p_test->iv,
+                                p_test->cipher_text,
+                                result,
+                                p_test->cipher_text_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckPlainText(p_test, result);
 }
 
 static void TestCbcMct(TestCase_t *p_test)
 {
-    if (!CheckInput(p_test, true, true, true, true, true, false)) {
+    if (!CheckInput(p_test, true, true, true, true, false)) {
         return;
     }
     if ((p_test->plain_text_len != 16u) || (p_test->cipher_text_len != 16u)) {
@@ -776,7 +786,10 @@ static void TestCbcMct(TestCase_t *p_test)
         uint8_t pt_new[16u];
         for (size_t i = 0u; i < 1000u; ++i) {
             if (i == 0u) {
-                UAES_CBC_Init(&ctx, p_test->key, p_test->key_len, p_test->iv);
+                if (!UAES_CBC_Init(&ctx, &p_test->aes, p_test->iv)) {
+                    p_test->error_msg = "Rejected vector parameters";
+                    return;
+                }
                 UAES_CBC_Encrypt(&ctx, p_test->plain_text, ct, 16u);
                 memcpy(pt, p_test->iv, 16u);
             } else {
@@ -793,7 +806,10 @@ static void TestCbcMct(TestCase_t *p_test)
         uint8_t ct_new[16u];
         for (size_t i = 0u; i < 1000u; ++i) {
             if (i == 0u) {
-                UAES_CBC_Init(&ctx, p_test->key, p_test->key_len, p_test->iv);
+                if (!UAES_CBC_Init(&ctx, &p_test->aes, p_test->iv)) {
+                    p_test->error_msg = "Rejected vector parameters";
+                    return;
+                }
                 UAES_CBC_Decrypt(&ctx, p_test->cipher_text, pt, 16u);
                 memcpy(ct, p_test->iv, 16u);
             } else {
@@ -811,28 +827,32 @@ static void TestCbcMct(TestCase_t *p_test)
 static void TestOfb(TestCase_t *p_test)
 {
     uint8_t result[1024u];
-    if (!CheckInput(p_test, true, true, true, false, true, false)) {
+    if (!CheckInput(p_test, true, true, false, true, false)) {
         return;
     }
-    UAES_OFB_SimpleEncrypt(p_test->key,
-                           p_test->key_len,
-                           p_test->iv,
-                           p_test->plain_text,
-                           result,
-                           p_test->plain_text_len);
+    if (!UAES_OFB_SimpleEncrypt(&p_test->aes,
+                                p_test->iv,
+                                p_test->plain_text,
+                                result,
+                                p_test->plain_text_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckCipherText(p_test, result);
-    UAES_OFB_SimpleDecrypt(p_test->key,
-                           p_test->key_len,
-                           p_test->iv,
-                           p_test->cipher_text,
-                           result,
-                           p_test->cipher_text_len);
+    if (!UAES_OFB_SimpleDecrypt(&p_test->aes,
+                                p_test->iv,
+                                p_test->cipher_text,
+                                result,
+                                p_test->cipher_text_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckPlainText(p_test, result);
 }
 
 static void TestOfbMct(TestCase_t *p_test)
 {
-    if (!CheckInput(p_test, true, true, true, false, true, false)) {
+    if (!CheckInput(p_test, true, true, false, true, false)) {
         return;
     }
     if ((p_test->plain_text_len != 16u) || (p_test->cipher_text_len != 16u)) {
@@ -845,7 +865,10 @@ static void TestOfbMct(TestCase_t *p_test)
         uint8_t pt_new[16u];
         for (size_t i = 0u; i < 1000u; ++i) {
             if (i == 0u) {
-                UAES_OFB_Init(&ctx, p_test->key, p_test->key_len, p_test->iv);
+                if (!UAES_OFB_Init(&ctx, &p_test->aes, p_test->iv)) {
+                    p_test->error_msg = "Rejected vector parameters";
+                    return;
+                }
                 UAES_OFB_Encrypt(&ctx, p_test->plain_text, ct, 16u);
                 memcpy(pt, p_test->iv, 16u);
             } else {
@@ -862,7 +885,10 @@ static void TestOfbMct(TestCase_t *p_test)
         uint8_t ct_new[16u];
         for (size_t i = 0u; i < 1000u; ++i) {
             if (i == 0u) {
-                UAES_OFB_Init(&ctx, p_test->key, p_test->key_len, p_test->iv);
+                if (!UAES_OFB_Init(&ctx, &p_test->aes, p_test->iv)) {
+                    p_test->error_msg = "Rejected vector parameters";
+                    return;
+                }
                 UAES_OFB_Decrypt(&ctx, p_test->cipher_text, pt, 16u);
                 memcpy(ct, p_test->iv, 16u);
             } else {
@@ -880,7 +906,7 @@ static void TestOfbMct(TestCase_t *p_test)
 static void TestCfb1(TestCase_t *p_test)
 {
     uint8_t result[1024u];
-    if (!CheckInput(p_test, true, true, false, false, false, false)) {
+    if (!CheckInput(p_test, true, false, false, false, false)) {
         return;
     }
     if (p_test->plain_text_bit_len != p_test->cipher_text_bit_len) {
@@ -894,25 +920,29 @@ static void TestCfb1(TestCase_t *p_test)
     p_test->plain_text_len = (p_test->plain_text_bit_len + 7u) / 8u;
     p_test->cipher_text_len = (p_test->cipher_text_bit_len + 7u) / 8u;
     memset(result, 0, sizeof(result));
-    UAES_CFB1_SimpleEncrypt(p_test->key,
-                            p_test->key_len,
-                            p_test->iv,
-                            p_test->plain_text,
-                            result,
-                            p_test->plain_text_bit_len);
+    if (!UAES_CFB1_SimpleEncrypt(&p_test->aes,
+                                 p_test->iv,
+                                 p_test->plain_text,
+                                 result,
+                                 p_test->plain_text_bit_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckCipherText(p_test, result);
-    UAES_CFB1_SimpleDecrypt(p_test->key,
-                            p_test->key_len,
-                            p_test->iv,
-                            p_test->cipher_text,
-                            result,
-                            p_test->cipher_text_bit_len);
+    if (!UAES_CFB1_SimpleDecrypt(&p_test->aes,
+                                 p_test->iv,
+                                 p_test->cipher_text,
+                                 result,
+                                 p_test->cipher_text_bit_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckPlainText(p_test, result);
 }
 
 static void TestCfb1Mct(TestCase_t *p_test)
 {
-    if (!CheckInput(p_test, true, true, false, false, false, false)) {
+    if (!CheckInput(p_test, true, false, false, false, false)) {
         return;
     }
     if (p_test->plain_text_bit_len != p_test->cipher_text_bit_len) {
@@ -929,7 +959,10 @@ static void TestCfb1Mct(TestCase_t *p_test)
         UAES_CFB1_Ctx_t ctx;
         static uint8_t ct[1000u];
         uint8_t pt = p_test->plain_text[0];
-        UAES_CFB1_Init(&ctx, p_test->key, p_test->key_len, p_test->iv);
+        if (!UAES_CFB1_Init(&ctx, &p_test->aes, p_test->iv)) {
+            p_test->error_msg = "Rejected vector parameters";
+            return;
+        }
         for (size_t i = 0u; i < 1000u; ++i) {
             UAES_CFB1_Encrypt(&ctx, &pt, &ct[i], 1u);
             if (i < 128) {
@@ -948,7 +981,10 @@ static void TestCfb1Mct(TestCase_t *p_test)
         UAES_CFB1_Ctx_t ctx;
         static uint8_t pt[1000u];
         uint8_t ct = p_test->cipher_text[0];
-        UAES_CFB1_Init(&ctx, p_test->key, p_test->key_len, p_test->iv);
+        if (!UAES_CFB1_Init(&ctx, &p_test->aes, p_test->iv)) {
+            p_test->error_msg = "Rejected vector parameters";
+            return;
+        }
         for (size_t i = 0u; i < 1000u; ++i) {
             UAES_CFB1_Decrypt(&ctx, &ct, &pt[i], 1u);
             if (i < 128) {
@@ -971,24 +1007,28 @@ static void TestCfb1Mct(TestCase_t *p_test)
 static void TestCfb(TestCase_t *p_test, uint8_t segment_size)
 {
     uint8_t result[1024u];
-    if (!CheckInput(p_test, true, true, true, false, true, false)) {
+    if (!CheckInput(p_test, true, true, false, true, false)) {
         return;
     }
-    UAES_CFB_SimpleEncrypt(segment_size,
-                           p_test->key,
-                           p_test->key_len,
-                           p_test->iv,
-                           p_test->plain_text,
-                           result,
-                           p_test->plain_text_len);
+    if (!UAES_CFB_SimpleEncrypt(&p_test->aes,
+                                segment_size,
+                                p_test->iv,
+                                p_test->plain_text,
+                                result,
+                                p_test->plain_text_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckCipherText(p_test, result);
-    UAES_CFB_SimpleDecrypt(segment_size,
-                           p_test->key,
-                           p_test->key_len,
-                           p_test->iv,
-                           p_test->cipher_text,
-                           result,
-                           p_test->cipher_text_len);
+    if (!UAES_CFB_SimpleDecrypt(&p_test->aes,
+                                segment_size,
+                                p_test->iv,
+                                p_test->cipher_text,
+                                result,
+                                p_test->cipher_text_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckPlainText(p_test, result);
 }
 
@@ -1004,7 +1044,7 @@ static void TestCfb128(TestCase_t *p_test)
 
 static void TestCfb8Mct(TestCase_t *p_test)
 {
-    if (!CheckInput(p_test, true, true, true, false, true, false)) {
+    if (!CheckInput(p_test, true, true, false, true, false)) {
         return;
     }
     if ((p_test->plain_text_len != 1u) || (p_test->cipher_text_len != 1u)) {
@@ -1014,7 +1054,10 @@ static void TestCfb8Mct(TestCase_t *p_test)
         UAES_CFB_Ctx_t ctx;
         static uint8_t ct[1000u];
         uint8_t pt = p_test->plain_text[0];
-        UAES_CFB_Init(&ctx, 8u, p_test->key, p_test->key_len, p_test->iv);
+        if (!UAES_CFB_Init(&ctx, &p_test->aes, 8u, p_test->iv)) {
+            p_test->error_msg = "Rejected vector parameters";
+            return;
+        }
         for (size_t i = 0u; i < 1000u; ++i) {
             UAES_CFB_Encrypt(&ctx, &pt, &ct[i], 1u);
             if (i < 16u) {
@@ -1028,7 +1071,10 @@ static void TestCfb8Mct(TestCase_t *p_test)
         UAES_CFB_Ctx_t ctx;
         static uint8_t pt[1000u];
         uint8_t ct = p_test->cipher_text[0];
-        UAES_CFB_Init(&ctx, 8u, p_test->key, p_test->key_len, p_test->iv);
+        if (!UAES_CFB_Init(&ctx, &p_test->aes, 8u, p_test->iv)) {
+            p_test->error_msg = "Rejected vector parameters";
+            return;
+        }
         for (size_t i = 0u; i < 1000u; ++i) {
             UAES_CFB_Decrypt(&ctx, &ct, &pt[i], 1u);
             if (i < 16u) {
@@ -1045,7 +1091,7 @@ static void TestCfb8Mct(TestCase_t *p_test)
 
 static void TestCfb128Mct(TestCase_t *p_test)
 {
-    if (!CheckInput(p_test, true, true, true, false, true, false)) {
+    if (!CheckInput(p_test, true, true, false, true, false)) {
         return;
     }
     if ((p_test->plain_text_len != 16u) || (p_test->cipher_text_len != 16u)) {
@@ -1058,11 +1104,10 @@ static void TestCfb128Mct(TestCase_t *p_test)
         uint8_t pt_new[16u];
         for (size_t i = 0u; i < 1000u; ++i) {
             if (i == 0u) {
-                UAES_CFB_Init(&ctx,
-                              128u,
-                              p_test->key,
-                              p_test->key_len,
-                              p_test->iv);
+                if (!UAES_CFB_Init(&ctx, &p_test->aes, 128u, p_test->iv)) {
+                    p_test->error_msg = "Rejected vector parameters";
+                    return;
+                }
                 UAES_CFB_Encrypt(&ctx, p_test->plain_text, ct, 16u);
                 memcpy(pt, p_test->iv, 16u);
             } else {
@@ -1079,11 +1124,10 @@ static void TestCfb128Mct(TestCase_t *p_test)
         uint8_t ct_new[16u];
         for (size_t i = 0u; i < 1000u; ++i) {
             if (i == 0u) {
-                UAES_CFB_Init(&ctx,
-                              128u,
-                              p_test->key,
-                              p_test->key_len,
-                              p_test->iv);
+                if (!UAES_CFB_Init(&ctx, &p_test->aes, 128u, p_test->iv)) {
+                    p_test->error_msg = "Rejected vector parameters";
+                    return;
+                }
                 UAES_CFB_Decrypt(&ctx, p_test->cipher_text, pt, 16u);
                 memcpy(ct, p_test->iv, 16u);
             } else {
@@ -1102,20 +1146,22 @@ static void TestGcmEncrypt(TestCase_t *p_test)
 {
     uint8_t result[1024u];
     uint8_t tag[16u];
-    if (!CheckInput(p_test, true, true, false, false, false, true)) {
+    if (!CheckInput(p_test, true, false, false, false, true)) {
         return;
     }
-    UAES_GCM_SimpleEncrypt(p_test->key,
-                           p_test->key_len,
-                           p_test->iv,
-                           p_test->iv_len,
-                           p_test->aad,
-                           p_test->aad_len,
-                           p_test->plain_text,
-                           result,
-                           p_test->plain_text_len,
-                           tag,
-                           p_test->tag_len);
+    if (!UAES_GCM_SimpleEncrypt(&p_test->aes,
+                                p_test->iv,
+                                p_test->iv_len,
+                                p_test->aad,
+                                p_test->aad_len,
+                                p_test->plain_text,
+                                result,
+                                p_test->plain_text_len,
+                                tag,
+                                p_test->tag_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckCipherText(p_test, result);
     (void)CheckTag(p_test, tag);
 }
@@ -1123,11 +1169,10 @@ static void TestGcmEncrypt(TestCase_t *p_test)
 static void TestGcmDecrypt(TestCase_t *p_test)
 {
     uint8_t result[1024u];
-    if (!CheckInput(p_test, true, true, false, false, false, true)) {
+    if (!CheckInput(p_test, true, false, false, false, true)) {
         return;
     }
-    bool ret = UAES_GCM_SimpleDecrypt(p_test->key,
-                                      p_test->key_len,
+    bool ret = UAES_GCM_SimpleDecrypt(&p_test->aes,
                                       p_test->iv,
                                       p_test->iv_len,
                                       p_test->aad,
@@ -1149,7 +1194,7 @@ static void TestGcmDecrypt(TestCase_t *p_test)
 static void TestCcmEncrypt(TestCase_t *p_test)
 {
     uint8_t result[1024u];
-    if (!CheckInput(p_test, true, true, false, false, false, false)) {
+    if (!CheckInput(p_test, true, false, false, false, false)) {
         return;
     }
     // In some cases, Plen = 0 but "Payload = 00" is given
@@ -1161,24 +1206,26 @@ static void TestCcmEncrypt(TestCase_t *p_test)
         p_test->aad_len = 0;
     }
     // When encrypting, the tag are appended to cipher_text
-    UAES_CCM_SimpleEncrypt(p_test->key,
-                           p_test->key_len,
-                           p_test->iv,
-                           p_test->iv_len,
-                           p_test->aad,
-                           p_test->aad_len,
-                           p_test->plain_text,
-                           result,
-                           p_test->plain_text_len,
-                           &result[p_test->plain_text_len],
-                           p_test->force_tag_len);
+    if (!UAES_CCM_SimpleEncrypt(&p_test->aes,
+                                p_test->iv,
+                                p_test->iv_len,
+                                p_test->aad,
+                                p_test->aad_len,
+                                p_test->plain_text,
+                                result,
+                                p_test->plain_text_len,
+                                &result[p_test->plain_text_len],
+                                p_test->force_tag_len)) {
+        p_test->error_msg = "Rejected vector parameters";
+        return;
+    }
     (void)CheckCipherText(p_test, result);
 }
 
 static void TestCcmDecrypt(TestCase_t *p_test)
 {
     uint8_t result[1024u];
-    if (!CheckInput(p_test, true, true, false, false, true, false)) {
+    if (!CheckInput(p_test, true, false, false, true, false)) {
         return;
     }
     // In some cases, Plen = 0 but "Payload = 00" is given
@@ -1190,8 +1237,7 @@ static void TestCcmDecrypt(TestCase_t *p_test)
         p_test->aad_len = 0;
     }
     bool ret = UAES_CCM_SimpleDecrypt(
-            p_test->key,
-            p_test->key_len,
+            &p_test->aes,
             p_test->iv,
             p_test->iv_len,
             p_test->aad,

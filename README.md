@@ -28,16 +28,14 @@ The accepted design direction prioritizes small and predictable Flash and RAM us
 4. Consists of just one header file and one source file.
 5. Supports most AES modes: ECB, CBC, CFB, CFB1, OFB, CTR, CCM, GCM, with all three key sizes (128, 192, and 256).
 6. Consistent API across all modes.
-7. Offers both context-free APIs and context-based APIs:
-   - The context-free APIs are simple one-function API intended for encrypting/decrypting data in one go.
-   - The context-based APIs are more flexible, facilitating the encryption/decryption of data in chunks.
-8. Thread-safe as long as each thread uses its own context.
-9.  All modes and key sizes can be turned on/off individually.
+7. Offers one-shot and streaming operations with a reusable AES key.
+8. Independent message contexts can share one prepared key while it stays unchanged.
+9. All modes and key sizes can be turned on/off individually.
 10. Offers 8-bit mode and 32-bit mode:
    - 8-bit mode suits 8-bit CPUs.
    - 32-bit mode is optimized for 32-bit CPUs. Depending on the compiler and other options, it can be 30%~220% faster. Refer to tests/benchmark_result.md for details.
    - Using 8-bit mode on 32-bit CPUs can reduce code size.
-11. Offers options to trade between CPU time, RAM usage, and code size. The code size can be reduced to as low as 738 bytes, and the RAM usage of the context can be reduced to as low as 34 bytes. Refer to the [Configuration](#configuration) section, [test_size_result](tests/test_size_result.md), and [benchmark_result](tests/benchmark_result.md) for details.
+11. Offers options to trade between CPU time, RAM usage, and code size. See [Configuration](#configuration) and [Benchmark](#benchmark).
 12. Thoroughly tested with test vectors from [NIST](https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program) using GitHub Actions.
 
 ## Usage
@@ -48,7 +46,7 @@ add_subdirectory(uAES)
 target_link_libraries(your_target uaes)
 ```
 2. For other build systems, add `uaes.h` and `uaes.c` to your build system.
-3. All the APIs are prefixed with `UAES_XXX`, where `XXX` are one of the following:
+3. Mode functions use one of these prefixes after `UAES_`:
    - ECB: Electronic Codebook Mode
    - CBC: Cipher Block Chaining Mode
    - CFB: Cipher Feedback Mode (segment size must be a multiple of 8)
@@ -57,12 +55,58 @@ target_link_libraries(your_target uaes)
    - CTR: Counter Mode
    - CCM: Counter with CBC-MAC Mode
    - GCM: Galois/Counter Mode
-4. For context-free APIs, the function names are `UAES_XXX_SimpleEncrypt` or `UAES_XXX_SimpleDecrypt`.
-5. For context-based APIs, the steps are:
-   - Initialize the context `UAES_XXX_Ctx_t` with the function `UAES_XXX_Init`.
-   - For CCM and GCM modes, use `UAES_XXX_AddAad` to add optionally AAD data.
-   - Use `UAES_XXX_Encrypt` or `UAES_XXX_Decrypt` to encrypt/decrypt data in chunks.
-   - For CCM and GCM, use `UAES_XXX_GenerateTag` to generate the authentication tag or use `UAES_XXX_VerifyTag` to verify the authentication tag.
+### Preparing and sharing a key
+
+Build uAES and all callers with the same configuration. The API and context
+layouts have changed. Recompile all callers. Replace each raw key and length
+pair with a pointer to a prepared `UAES_AES_Ctx_t`.
+
+1. Fill the `bytes` field of a `UAES_Key128_t`, `UAES_Key192_t` or
+   `UAES_Key256_t`. Call the matching `UAES_KeyInit128`, `UAES_KeyInit192`
+   or `UAES_KeyInit256` once. Only enabled sizes are declared. For external
+   data, validate the exact byte count before copying. Avoid pointer casts
+   and treat incompatible pointer diagnostics as errors.
+2. For one message, call `UAES_XXX_SimpleEncrypt` or `UAES_XXX_SimpleDecrypt`.
+   For streaming, call `UAES_XXX_Init` on a separate message context for
+   each message, then process chunks with `Encrypt` or `Decrypt`. For CFB
+   pass the key before the segment size. ECB uses `UAES_ECB_Encrypt` and
+   `UAES_ECB_Decrypt` directly on the prepared key.
+3. Check the return value of Init, Simple and ECB calls. A failed Init
+   invalidates that message context. Other users of the same key can continue.
+   For streaming CCM and GCM, add AAD before data and finish with
+   `GenerateTag` or `VerifyTag`. Use decrypted bytes only after verification.
+4. Message contexts hold a pointer to the key. Keep the key alive at the
+   same address and unchanged until all messages finish. Never return a
+   message context that refers to a local key. Call `UAES_KeyClear` after
+   the last use. Erase the original key bytes separately when appropriate.
+
+Never repeat a GCM IV or CCM nonce for encryption under the same key.
+This example uses fixed inputs only for a round-trip test.
+
+```c
+#include "uaes.h"
+#include <string.h>
+
+int main(void)
+{
+    const UAES_Key128_t key = {{0}};
+    const uint8_t iv[12] = {0};
+    const uint8_t plain[] = "One message";
+    uint8_t data[sizeof(plain) - 1u];
+    uint8_t tag[16];
+    UAES_AES_Ctx_t aes;
+
+    UAES_KeyInit128(&aes, &key);
+    bool ok = UAES_GCM_SimpleEncrypt(&aes, iv, sizeof(iv), NULL, 0u,
+                                     plain, data, sizeof(data), tag, sizeof(tag));
+    if (ok) {
+        ok = UAES_GCM_SimpleDecrypt(&aes, iv, sizeof(iv), NULL, 0u,
+                                    data, data, sizeof(data), tag, sizeof(tag));
+    }
+    UAES_KeyClear(&aes);
+    return !ok || memcmp(data, plain, sizeof(data)) != 0;
+}
+```
 
 ### CTR messages and chunks
 
@@ -89,18 +133,23 @@ ciphertext in place, splitting the first block after five bytes.
 int main(void)
 {
     // Fixed test inputs only. Applications must provision a key and unique nonces.
-    const uint8_t key[16] = { 0 };
+    const UAES_Key128_t key = {{0}};
     const uint8_t nonce[11] = { 0 };
     const uint8_t plain[] = "One message in two chunks";
     uint8_t data[sizeof(plain) - 1u];
+    UAES_AES_Ctx_t aes;
     UAES_CTR_Ctx_t ctx;
 
-    UAES_CTR_SimpleEncrypt(key, sizeof(key), nonce, sizeof(nonce),
-                           plain, data, sizeof(data));
-    UAES_CTR_Init(&ctx, key, sizeof(key), nonce, sizeof(nonce));
-    UAES_CTR_Decrypt(&ctx, data, data, 5u);
-    UAES_CTR_Decrypt(&ctx, data + 5u, data + 5u, sizeof(data) - 5u);
-    return memcmp(data, plain, sizeof(data)) != 0;
+    UAES_KeyInit128(&aes, &key);
+    bool ok = UAES_CTR_SimpleEncrypt(&aes, nonce, sizeof(nonce),
+                                     plain, data, sizeof(data))
+              && UAES_CTR_Init(&ctx, &aes, nonce, sizeof(nonce));
+    if (ok) {
+        UAES_CTR_Decrypt(&ctx, data, data, 5u);
+        UAES_CTR_Decrypt(&ctx, data + 5u, data + 5u, sizeof(data) - 5u);
+    }
+    UAES_KeyClear(&aes);
+    return !ok || memcmp(data, plain, sizeof(data)) != 0;
 }
 ```
 
@@ -138,9 +187,9 @@ Here are some recommendations if you are not sure which mode to use:
 - Try to use the default configuration first. It usually works for most cases.
 - The options can be configured by passing the corresponding macros to the compiler. They can also be configured by adding corresponding definitions at the beginning of `uaes.h`.
 - Most compilers are able to remove unused functions automatically, so it is usually unnecessary to turn unused modes off. Just leave them on and let the compiler do the dirty work.
-- The default configuration is already optimized for RAM usage. However, the RAM usage can be further reduced by disabling AES-192 and AES-256, i.e., setting UAES_ENABLE_AES_192=0 and UAES_ENABLE_AES_256=0.
+- The default configuration is already optimized for RAM usage. However, the RAM usage can be further reduced by disabling AES-192 and AES-256, i.e., setting UAES_ENABLE_192=0 and UAES_ENABLE_256=0.
 - Setting UAES_32BIT_CONFIG=1 will improve the performance on 32-bit CPUs. The code size and RAM may increase slightly, depending on the compiler.
-- Setting UAES_KEY_CONFIG=1 will improve the performance effectively. It will increase the RAM usage by about 200 bytes. If the context is allocated as a global variable or static variable, the worst result is a failure at linking, which is not a big deal. However, if the context is allocated as a local variable, or you are using the context-free APIs (which allocate the context as a local variable internally), this may cause a stack overflow if the stack size is limited. This is very DANGEROUS. Please make sure you know what you are doing before using this option.
+- Setting `UAES_KEY_CONFIG=1` stores expanded round keys once per prepared key. Budget an extra 160, 184 or 208 bytes according to the largest enabled key size (128, 192 or 256 bits). Check stack space if you allocate the key locally. Simple calls allocate their message context internally.
 - If the speed is still not fast enough, you can try using different compiler optimization levels. With arm-none-eabi-gcc, the -O3 is almost 2 times faster than -Os.
 - Setting UAES_SBOX_CONFIG=1 will store the 256-byte S-Box in RAM. It saves about 160 bytes of Flash but costs 256 bytes of RAM. Use this option if you have enough RAM but very limited Flash. One such situation is a bootloader.
 - Setting UAES_SBOX_CONFIG=2 will compute the S-Box on the fly. It saves about 100 bytes of Flash without additional RAM usage. However, it costs a lot of CPU time, making it 30~50 times slower than the default configuration. Use this option if both the Flash and RAM are very limited, while you don't care about the performance.
@@ -149,12 +198,15 @@ Here are some recommendations if you are not sure which mode to use:
 ## Tests
 
 ### Test sets
-- There are two test sets to verify the correctness of the library:
+- Run `python3 tests/check_key_api.py` with GCC to check key types and rejected calls across all seven key-size configurations. Pass `clang` as an argument to use Clang.
+- The runtime tests include the following suites:
+  - test_aead checks CCM and GCM streaming and authentication behavior.
   - test_simple is a set of simple tests that can be run on any platform. All APIs are tested with test_simple. However, most of the tests only include one test vector. In most cases, it is enough to verify the correctness of the library.
   - test_nist is a set of tests that use test vectors from NIST. It is more comprehensive, but it needs the capability to do file I/O and costs much more time to run. It is worth noting that though the CTR mode is mentioned on the webpage https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program/block-ciphers, there is no test data for CTR mode.
-- Both two test sets are run automatically with GitHub Actions.
-  - For test_simple, the combination of all options/key sizes/modes is tested individually. I.e., there are 2 (key options) * 3 (Sbox options) * 2 (32bit options) * 3 (key sizes) * 8 (AES modes) = 288 (combinations) tested. The Cppcheck is also run for these combinations.
-  - For test_nist, all options are tested individually with all the key sizes and modes. I.e., there are 2 (key options) * 3 (Sbox options) * 2 (32bit options) = 12 (combinations) of tests for test_nist. The Cppcheck is also run for these combinations.
+- GitHub Actions runs the tests automatically.
+  - The GCC matrix runs `test_simple` in 288 single-mode configurations covering 2 key schedules, 3 S-box implementations, 2 word layouts, 3 key sizes and 8 modes.
+  - The matrix runs `test_nist` in 12 configurations covering the same schedules, S-box implementations and layouts with all modes and key sizes enabled.
+  - The separate Cppcheck job analyzes the default build configuration.
   - Refer to tests/CMakeLists.txt for details.
 
 ### How to run the tests on PC
@@ -164,7 +216,7 @@ Since the tests are already run automatically with GitHub Actions, it is usually
   1. Install CMake, GCC, and Cppcheck.
   2. Configure the project: cmake -B build -DTEST_ALL_OPTIONS=1 -S tests
   3. Build the project: cmake --build build
-  4. Run the tests: cmake --build -t test
+  4. Run the tests: ctest --test-dir build --output-on-failure
 
 Note that it takes 36 minutes on the GitHub Action server to run all the test cases. If you just made some modifications and want to check the correctness, removing -DTEST_ALL_OPTIONS=1 in step 2 will run test_simple and test_nist with just default options, which is much faster.
 
@@ -172,11 +224,24 @@ Note that it takes 36 minutes on the GitHub Action server to run all the test ca
 
 To run test_simple on an MCU, you can follow the steps below:
 
-  1. Add uaes.h, uaes.c, tests/test_simple.c, tests/test_simple.h, tests/test_port.h to your project.
+  1. Add uaes.h, uaes.c, tests/test_simple.c, tests/test_simple.h, tests/test_key.h, tests/test_port.h and tests/benchmark.h to your project.
   2. Implement the functions in tests/test_port.h. tests/test_port_mcu_example.c would be a good start for porting. It is worth noting that if there is no failure in the tests, most UAES_TP_LogXxx functions will not be called. So you can just leave them empty.
-  3. Call function UAES_TestSimple() to run the tests.
+  3. Declare two `size_t` counters and call `UAES_TestSimple(&passed, &failed)`.
 
 ## Benchmark
+
+The linked result tables predate the shared key API. Rebuild for current
+figures. The benchmark reports the combined size of one prepared key and
+one message context. Throughput excludes key preparation and clearing.
+CCM throughput counts 1024 payload bytes per message, including time for
+advancing the nonce, initializing the message and generating a 16-byte tag
+with no AAD. Other modes time data processing after initialization.
+
+On a port with a task stack watermark, `Stack1` and `Stack2` report the
+additional peak stack use since the baseline sampled before key preparation.
+`Stack1` covers key preparation through the context-based operations.
+`Stack2` extends the same measurement through the Simple operations.
+These are cumulative peaks. The PC port reports zero for stack measurements.
 
 ### Benchmark of code size
 
@@ -185,7 +250,7 @@ There is a script tests/test_size.sh available to measure the code size of all m
 ```
 arm-none-eabi-gcc -mcpu=cortex-m0 -Os -c -DUAES_ENABLE_ALL=0 -DUAES_ENABLE_XXX -DUAES_ENABLE_YYY
 ```
-then measures the test section size with arm-none-eabi-size. All AES modes are measured individually with different combinations of options. The key size is tested with two situations: 1. Enable only AES-128; 2. Enable all key sizes.
+then measures the text section size with arm-none-eabi-size. All AES modes are measured individually with different combinations of options. The key size is tested with two situations: 1. Enable only AES-128; 2. Enable all key sizes.
 
 The command to run the script is:
 ```
@@ -200,10 +265,10 @@ The source file tests/benchmark.c tests the speed and RAM usage of all modes. Th
 
   1. Configure the project: cmake -B build -DENABLE_BENCHMARK=1 -S tests
   2. Build the project: cmake --build build
-  3. Run the benchmark: build/uaes_benchmark
+  3. Run the benchmark: build/benchmark
 
 To run the benchmark on MCUs, there are some extra steps:
-  1. Add uaes.h, uaes.c, tests/benchmark.c, tests/benchmark.h, tests/test_port.h to your project.
+  1. Add uaes.h, uaes.c, tests/benchmark.c, tests/benchmark.h, tests/test_key.h, tests/test_port.h to your project.
   2. Implement the functions in tests/test_port.h. You can take test_port_mcu_example.c as an example. Among the port functions, UAES_TP_RunBenchmark, UAES_TP_GetTimeMs, and UAES_TP_LogBenchmarkInfo are necessary. To measure the stack usage, UAES_TP_RunBenchmark must clean up the stack before each test, and UAES_TP_GetStackWaterMark should be able to return the stack watermark during tests. The implementation in test_port_mcu_example.c is based on FreeRTOS. It creates a new task for each test and gets the stack usage by calling uxTaskGetStackHighWaterMark.
   3. Call UAES_BenchmarkAll() to run the benchmark for all modes.
 

@@ -28,6 +28,7 @@
 #ifndef UAES_H_
 #define UAES_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -65,7 +66,7 @@
  * Refer to tests/benchmark_result.md for a complete comparison.
  *
  * The reduced RAM usage depends on the maximum key size enabled (may be
- * larger than key_len given at initialization). Since the original key is no
+ * larger than the selected key). Since the original key is no
  * longer needed after the round key is generated, the increased RAM usage
  * equals to the size of the round key minus the size of the original key. It is
  * 160 bytes for 128-bit key, 184 bytes for 192-bit key, and 208 bytes for
@@ -172,10 +173,6 @@
 #define UAES_ENABLE_GCM UAES_ENABLE_ALL
 #endif
 
-#if (UAES_ENABLE_CCM != 0) || (UAES_ENABLE_GCM != 0)
-#include <stdbool.h>
-#endif
-
 #if UAES_ENABLE_256
 #define UAES_MAX_KEY_SIZE 256u
 #elif UAES_ENABLE_192
@@ -210,96 +207,89 @@ typedef struct {
 } UAES_AES_Ctx_t;
 #endif // UAES_32BIT_CONFIG == 0
 
-#if UAES_ENABLE_ECB
-typedef struct {
-    UAES_AES_Ctx_t aes_ctx;
-} UAES_ECB_Ctx_t;
-
 /**
- * @brief Initialize the context for ECB mode.
+ * Load a fixed-size key into caller-owned storage. Only enabled sizes are
+ * declared. Fill bytes directly and use the matching KeyInit function.
+ * KeyInit requires valid source and destination pointers. All-zero raw key
+ * bytes are valid. The source may be released after the call.
+ * Keep all context fields private.
  *
- * Note that ECB is considered insecure for most uses.
+ * Each mode Init borrows the prepared key until the last operation on that
+ * message. Simple calls borrow it for the duration of the call. The key must
+ * stay alive and unchanged while borrowed. Independent message contexts can
+ * share a key. Stop using all of them before clearing or replacing the key.
+ * Use the same build configuration for the library and every caller.
  *
- * @param ctx The context to initialize.
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * A failed Init clears the message context and drops the reference. Until a
+ * successful Init, operations leave outputs unchanged and verification fails.
+ * Mode Init, Simple and ECB calls reject a null prepared key pointer or a
+ * zero-initialized or cleared UAES_AES_Ctx_t. Never pass uninitialized storage
+ * as a prepared key. All required buffers must be accessible and large enough
+ * for their documented use.
  */
-extern void UAES_ECB_Init(UAES_ECB_Ctx_t *ctx,
-                          const uint8_t *key,
-                          size_t key_len);
+#if UAES_ENABLE_128
+typedef struct {
+    uint8_t bytes[16u];
+} UAES_Key128_t;
+extern void UAES_KeyInit128(UAES_AES_Ctx_t *ctx, const UAES_Key128_t *key);
+#endif
+#if UAES_ENABLE_192
+typedef struct {
+    uint8_t bytes[24u];
+} UAES_Key192_t;
+extern void UAES_KeyInit192(UAES_AES_Ctx_t *ctx, const UAES_Key192_t *key);
+#endif
+#if UAES_ENABLE_256
+typedef struct {
+    uint8_t bytes[32u];
+} UAES_Key256_t;
+extern void UAES_KeyInit256(UAES_AES_Ctx_t *ctx, const UAES_Key256_t *key);
+#endif
 
+/** Clear the prepared key after its last use. Clear the raw bytes separately. */
+extern void UAES_KeyClear(UAES_AES_Ctx_t *ctx);
+
+#if UAES_ENABLE_ECB
 /**
- * @brief Encrypt the data using ECB mode.
+ * @brief Encrypt the data using ECB mode. Avoid ECB for new protocols.
  *
  * The data length must be a multiple of 16 bytes. Otherwise, the result is
  * undefined.
  * Use disjoint buffers or exactly the same input and output pointer.
  * Avoid partial overlap in either direction for block operations.
  *
- * @param ctx The ECB context to use.
+ * @param ctx The prepared AES key.
  * @param input The data to encrypt.
  * @param output The buffer to write the encrypted data to.
  * @param len The length of the data in bytes, must be a multiple of 16.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_ECB_Encrypt(const UAES_ECB_Ctx_t *ctx,
+extern bool UAES_ECB_Encrypt(const UAES_AES_Ctx_t *ctx,
                              const uint8_t *input,
                              uint8_t *output,
                              size_t len);
 
 /**
- * @brief Simple function for encrypting data using ECB mode.
- *
- * All the rules of UAES_ECB_Init and UAES_ECB_Encrypt apply here.
- *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
- * @param input The data to encrypt.
- * @param output The buffer to write the encrypted data to.
- * @param data_len The length of the data in bytes, must be a multiple of 16.
- */
-extern void UAES_ECB_SimpleEncrypt(const uint8_t *key,
-                                   size_t key_len,
-                                   const uint8_t *input,
-                                   uint8_t *output,
-                                   size_t data_len);
-
-/**
- * @brief Decrypt a 16-byte block of data using ECB mode.
+ * @brief Decrypt data using ECB mode.
  *
  * All the rules of UAES_ECB_Encrypt apply here.
  *
- * @param ctx The ECB context to use.
+ * @param ctx The prepared AES key.
  * @param input The data to decrypt.
  * @param output The buffer to write the encrypted data to.
  * @param len The length of the data in bytes, must be a multiple of 16.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_ECB_Decrypt(const UAES_ECB_Ctx_t *ctx,
+extern bool UAES_ECB_Decrypt(const UAES_AES_Ctx_t *ctx,
                              const uint8_t *input,
                              uint8_t *output,
                              size_t len);
 
-/**
- * @brief Simple function for decrypting data using ECB mode.
- *
- * All the rules of UAES_ECB_Init and UAES_ECB_Decrypt apply here.
- *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
- * @param input The data to decrypt.
- * @param output The buffer to write the encrypted data to.
- * @param data_len The length of the data in bytes, must be a multiple of 16.
- */
-extern void UAES_ECB_SimpleDecrypt(const uint8_t *key,
-                                   size_t key_len,
-                                   const uint8_t *input,
-                                   uint8_t *output,
-                                   size_t data_len);
-
-#endif // UES_ENABLE_ECB
+#endif // UAES_ENABLE_ECB
 
 #if UAES_ENABLE_CBC
 typedef struct {
-    UAES_AES_Ctx_t aes_ctx;
+    const UAES_AES_Ctx_t *aes_ctx;
     uint8_t iv[16u];
 } UAES_CBC_Ctx_t;
 
@@ -325,13 +315,12 @@ typedef struct {
  * if possible.
  *
  * @param ctx The context to initialize.
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The 16-byte IV to use. It should be unpredictable and NEVER reused.
+ * @return true on success. On failure, the message context is cleared.
  */
-extern void UAES_CBC_Init(UAES_CBC_Ctx_t *ctx,
-                          const uint8_t *key,
-                          size_t key_len,
+extern bool UAES_CBC_Init(UAES_CBC_Ctx_t *ctx,
+                          const UAES_AES_Ctx_t *key,
                           const uint8_t *iv);
 
 /**
@@ -359,15 +348,14 @@ extern void UAES_CBC_Encrypt(UAES_CBC_Ctx_t *ctx,
  *
  * All the rules of UAES_CBC_Init and UAES_CBC_Encrypt apply here.
  *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The 16-byte IV to use. It should be unpredictable and NEVER reused.
  * @param input The data to encrypt.
  * @param output The buffer to write the encrypted data to.
  * @param data_len The length of the data in bytes, must be a multiple of 16.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_CBC_SimpleEncrypt(const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_CBC_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                                    const uint8_t *iv,
                                    const uint8_t *input,
                                    uint8_t *output,
@@ -393,15 +381,14 @@ extern void UAES_CBC_Decrypt(UAES_CBC_Ctx_t *ctx,
  *
  * All the rules of UAES_CBC_Init and UAES_CBC_Decrypt apply here.
  *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The 16-byte IV to use. It should be unpredictable and NEVER reused.
  * @param input The data to decrypt.
  * @param output The buffer to write the decrypted data to.
  * @param data_len The length of the data in bytes, must be a multiple of 16.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_CBC_SimpleDecrypt(const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_CBC_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                                    const uint8_t *iv,
                                    const uint8_t *input,
                                    uint8_t *output,
@@ -411,7 +398,7 @@ extern void UAES_CBC_SimpleDecrypt(const uint8_t *key,
 
 #if UAES_ENABLE_CFB
 typedef struct {
-    UAES_AES_Ctx_t aes_ctx;
+    const UAES_AES_Ctx_t *aes_ctx;
     uint8_t byte_pos;
     uint8_t segment_bytes;
     uint8_t input_block[16u];
@@ -450,20 +437,17 @@ typedef struct {
  * multiples of 8. The UAES_CFB1_Xxx functions operate at bit mode and support
  * CFB-1. Other segment sizes are rarely used and not supported.
  *
- * To avoid the segment size being mistakenly set as the length of IV, the
- * argument segment_size is placed as the second argument.
- *
  * @param ctx The context to initialize.
- * @param segment_size Must be a multiple of 8 and no larger than 128.
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
+ * @param segment_size Segment size in bits, a multiple of 8 from 8 to 128.
  * @param iv The 16-byte IV to use. It should be unpredictable and never reused.
+ * @return true on success. On failure, the message context is cleared.
  */
-extern void UAES_CFB_Init(UAES_CFB_Ctx_t *ctx,
+extern bool UAES_CFB_Init(UAES_CFB_Ctx_t *ctx,
+                          const UAES_AES_Ctx_t *key,
                           uint8_t segment_size,
-                          const uint8_t *key,
-                          size_t key_len,
                           const uint8_t *iv);
+
 /**
  * @brief Encrypt data using AES CFB mode.
  *
@@ -494,17 +478,16 @@ extern void UAES_CFB_Encrypt(UAES_CFB_Ctx_t *ctx,
  *
  * All the rules of UAES_CFB_Init and UAES_CFB_Encrypt apply here.
  *
- * @param segment_size Must be a multiple of 8 and no larger than 128.
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
+ * @param segment_size Segment size in bits, a multiple of 8 from 8 to 128.
  * @param iv The 16-byte IV to use. It should be unpredictable and never reused.
  * @param input The data to encrypt.
  * @param output The buffer to write the encrypted data to.
  * @param data_len The length of the data in bytes.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_CFB_SimpleEncrypt(uint8_t segment_size,
-                                   const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_CFB_SimpleEncrypt(const UAES_AES_Ctx_t *key,
+                                   uint8_t segment_size,
                                    const uint8_t *iv,
                                    const uint8_t *input,
                                    uint8_t *output,
@@ -530,17 +513,16 @@ extern void UAES_CFB_Decrypt(UAES_CFB_Ctx_t *ctx,
  *
  * All the rules of UAES_CFB_Init and UAES_CFB_Decrypt apply here.
  *
- * @param segment_size Must be a multiple of 8 and no larger than 128.
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
+ * @param segment_size Segment size in bits, a multiple of 8 from 8 to 128.
  * @param iv The 16-byte IV to use. It should be unpredictable and never reused.
  * @param input The data to decrypt.
  * @param output The buffer to write the decrypted data to.
  * @param data_len The length of the data in bytes.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_CFB_SimpleDecrypt(uint8_t segment_size,
-                                   const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_CFB_SimpleDecrypt(const UAES_AES_Ctx_t *key,
+                                   uint8_t segment_size,
                                    const uint8_t *iv,
                                    const uint8_t *input,
                                    uint8_t *output,
@@ -549,7 +531,7 @@ extern void UAES_CFB_SimpleDecrypt(uint8_t segment_size,
 
 #if UAES_ENABLE_CFB1
 typedef struct {
-    UAES_AES_Ctx_t aes_ctx;
+    const UAES_AES_Ctx_t *aes_ctx;
     uint8_t input_block[16u];
 } UAES_CFB1_Ctx_t;
 
@@ -573,14 +555,14 @@ typedef struct {
  * Refer to UAES_CFB_Init for more information about CFB mode.
  *
  * @param ctx The context to initialize.
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The 16-byte IV to use. It should be unpredictable and NEVER reused.
+ * @return true on success. On failure, the message context is cleared.
  */
-extern void UAES_CFB1_Init(UAES_CFB1_Ctx_t *ctx,
-                           const uint8_t *key,
-                           size_t key_len,
+extern bool UAES_CFB1_Init(UAES_CFB1_Ctx_t *ctx,
+                           const UAES_AES_Ctx_t *key,
                            const uint8_t *iv);
+
 /**
  * @brief Encrypt data using AES CFB1 mode.
  *
@@ -620,15 +602,14 @@ extern void UAES_CFB1_Encrypt(UAES_CFB1_Ctx_t *ctx,
  *
  * All the rules of UAES_CFB1_Init and UAES_CFB1_Encrypt apply here.
  *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The 16-byte IV to use. It should be unpredictable and NEVER reused.
  * @param input The data to encrypt.
  * @param output The buffer to write the encrypted data to.
  * @param bit_len The length of the data in bits.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_CFB1_SimpleEncrypt(const uint8_t *key,
-                                    size_t key_len,
+extern bool UAES_CFB1_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                                     const uint8_t *iv,
                                     const uint8_t *input,
                                     uint8_t *output,
@@ -654,15 +635,14 @@ extern void UAES_CFB1_Decrypt(UAES_CFB1_Ctx_t *ctx,
  *
  * All the rules of UAES_CFB1_Init and UAES_CFB1_Decrypt apply here.
  *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The 16-byte IV to use. It should be unpredictable and NEVER reused.
  * @param input The data to decrypt.
  * @param output The buffer to write the decrypted data to.
  * @param bit_len The length of the data in bits.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_CFB1_SimpleDecrypt(const uint8_t *key,
-                                    size_t key_len,
+extern bool UAES_CFB1_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                                     const uint8_t *iv,
                                     const uint8_t *input,
                                     uint8_t *output,
@@ -671,7 +651,7 @@ extern void UAES_CFB1_SimpleDecrypt(const uint8_t *key,
 
 #if UAES_ENABLE_OFB
 typedef struct {
-    UAES_AES_Ctx_t aes_ctx;
+    const UAES_AES_Ctx_t *aes_ctx;
     uint8_t byte_pos;
     uint8_t cipher_stream[16u];
 } UAES_OFB_Ctx_t;
@@ -692,14 +672,14 @@ typedef struct {
  * simple stream cipher, OFB mode is the recommended choice.
  *
  * @param ctx The context to initialize.
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The 16-byte IV to use. It should NEVER be reused.
+ * @return true on success. On failure, the message context is cleared.
  */
-extern void UAES_OFB_Init(UAES_OFB_Ctx_t *ctx,
-                          const uint8_t *key,
-                          size_t key_len,
+extern bool UAES_OFB_Init(UAES_OFB_Ctx_t *ctx,
+                          const UAES_AES_Ctx_t *key,
                           const uint8_t *iv);
+
 /**
  * @brief Encrypt data using AES OFB mode.
  *
@@ -730,15 +710,14 @@ extern void UAES_OFB_Encrypt(UAES_OFB_Ctx_t *ctx,
  *
  * All the rules of UAES_OFB_Init and UAES_OFB_Encrypt apply here.
  *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The 16-byte IV to use. It should be unpredictable and never reused.
  * @param input The data to encrypt.
  * @param output The buffer to write the encrypted data to.
  * @param data_len The length of the data in bytes.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_OFB_SimpleEncrypt(const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_OFB_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                                    const uint8_t *iv,
                                    const uint8_t *input,
                                    uint8_t *output,
@@ -764,15 +743,14 @@ extern void UAES_OFB_Decrypt(UAES_OFB_Ctx_t *ctx,
  *
  * All the rules of UAES_OFB_Init and UAES_OFB_Decrypt apply here.
  *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The 16-byte IV to use. It should NEVER be reused.
  * @param input The data to decrypt.
  * @param output The buffer to write the decrypted data to.
  * @param data_len The length of the data in bytes.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_OFB_SimpleDecrypt(const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_OFB_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                                    const uint8_t *iv,
                                    const uint8_t *input,
                                    uint8_t *output,
@@ -781,7 +759,7 @@ extern void UAES_OFB_SimpleDecrypt(const uint8_t *key,
 
 #if UAES_ENABLE_CTR
 typedef struct {
-    UAES_AES_Ctx_t aes_ctx;
+    const UAES_AES_Ctx_t *aes_ctx;
     uint8_t byte_pos;
     uint8_t counter[16u];
 } UAES_CTR_Ctx_t;
@@ -804,14 +782,13 @@ typedef struct {
  * The library does not enforce these allocation rules.
  *
  * @param ctx The context to initialize.
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param nonce Public message nonce. Use the same nonce to decrypt that message.
  * @param nonce_len The length of the nonce in bytes. It must be between 0~15.
+ * @return true on success. On failure, the message context is cleared.
  */
-extern void UAES_CTR_Init(UAES_CTR_Ctx_t *ctx,
-                          const uint8_t *key,
-                          size_t key_len,
+extern bool UAES_CTR_Init(UAES_CTR_Ctx_t *ctx,
+                          const UAES_AES_Ctx_t *key,
                           const uint8_t *nonce,
                           size_t nonce_len);
 
@@ -846,16 +823,15 @@ extern void UAES_CTR_Encrypt(UAES_CTR_Ctx_t *ctx,
  *
  * All the rules of UAES_CTR_Init and UAES_CTR_Encrypt apply here.
  *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param nonce A unique nonce for this message. See UAES_CTR_Init.
  * @param nonce_len The length of the nonce in bytes. It must be between 0~15.
  * @param input The data to encrypt.
  * @param output The buffer to write the encrypted data to.
  * @param data_len The length of the data in bytes.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_CTR_SimpleEncrypt(const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_CTR_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                                    const uint8_t *nonce,
                                    size_t nonce_len,
                                    const uint8_t *input,
@@ -884,16 +860,15 @@ extern void UAES_CTR_Decrypt(UAES_CTR_Ctx_t *ctx,
  *
  * All the rules of UAES_CTR_Init and UAES_CTR_Decrypt apply here.
  *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param nonce The nonce used to encrypt this message.
  * @param nonce_len The length of the nonce in bytes. It must be between 0~15.
  * @param input The data to decrypt.
  * @param output The buffer to write the decrypted data to.
  * @param data_len The length of the data in bytes.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_CTR_SimpleDecrypt(const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_CTR_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                                    const uint8_t *nonce,
                                    size_t nonce_len,
                                    const uint8_t *input,
@@ -905,7 +880,7 @@ extern void UAES_CTR_SimpleDecrypt(const uint8_t *key,
 #if UAES_ENABLE_CCM
 // Context fields are internal; initialize and access them only through the API.
 typedef struct {
-    UAES_AES_Ctx_t aes_ctx;
+    const UAES_AES_Ctx_t *aes_ctx;
     uint8_t byte_pos;
     uint8_t nonce_len; // Low nibble: nonce length; high nibble: tag length / 2.
     uint8_t aad_byte_pos;
@@ -927,10 +902,9 @@ typedef struct {
  *
  * The aad_len is the number of bytes of the AAD (Additional Authenticate Data).
  * If there is no AAD, the aad_len should be 0. If aad_len is not 0, the
- * function UAES_CCM_AddAad must be called after UAES_CCM_Init and before
+ * function UAES_CCM_AddAad must be called after Init and before
  * UAES_CCM_Encrypt or UAES_CCM_Decrypt. The total length of the AAD must be the
- * same as the aad_len given in UAES_CCM_Init. Otherwise, the authentication
- * will fail.
+ * same as the aad_len given at message initialization.
  *
  * The data_len is the number of bytes to be encrypted/decrypted. The maximum
  * data length depends on the nonce length. data_len must be less than
@@ -940,23 +914,22 @@ typedef struct {
  * The tag_len is the length of the authentication tag. It must be even and
  * between 4~16. The recommended tag length is 16. The tag_len should be given
  * at initialization as required by the algorithm of authentication.
- * Init rejects invalid tag or nonce lengths and any data_len that does not
- * fit the length field. After a rejected Init, AddAad, Encrypt, Decrypt and
- * GenerateTag do nothing and VerifyTag returns false until a successful Init.
+ * An invalid key, invalid tag or nonce length, or oversized
+ * data_len invalidates the context. AddAad, Encrypt, Decrypt and GenerateTag
+ * do nothing and VerifyTag returns false until reinitialized.
  *
  * @param ctx The context to initialize.
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param nonce The nonce to use. A same nonce/key pair must not be reused.
  * @param nonce_len The length of the nonce in bytes. It must be between 7~13.
  * @param aad_len The length of the AAD in bytes.
  * @param data_len The length of the data in bytes.
  * @param tag_len The length of the authentication tag in bytes. It must be even
  * and between 4~16.
+ * @return true on success. On failure, the message context is cleared.
  */
-extern void UAES_CCM_Init(UAES_CCM_Ctx_t *ctx,
-                          const uint8_t *key,
-                          size_t key_len,
+extern bool UAES_CCM_Init(UAES_CCM_Ctx_t *ctx,
+                          const UAES_AES_Ctx_t *key,
                           const uint8_t *nonce,
                           uint8_t nonce_len,
                           size_t aad_len,
@@ -966,11 +939,9 @@ extern void UAES_CCM_Init(UAES_CCM_Ctx_t *ctx,
 /**
  * @brief Add AAD (Additional Authenticate Data).
  *
- * This function MUST be called after UAES_CCM_Init and before UAES_CCM_Encrypt
- * or UAES_CCM_Decrypt. To make the library compact, this condition is not
- * checked. If this condition is not met, the result is undefined.
- *
- * This function can be called multiple times to to process long AAD in chunks.
+ * Add AAD after a successful Init and before UAES_CCM_Encrypt
+ * or UAES_CCM_Decrypt. Call order is the caller's responsibility.
+ * This function can be called multiple times to process long AAD in chunks.
  *
  * @param ctx The CCM context to use.
  * @param aad The AAD to add.
@@ -985,8 +956,7 @@ extern void UAES_CCM_AddAad(UAES_CCM_Ctx_t *ctx,
  *
  * This function can be called multiple times to process multiple
  * blocks. However, the total length of the data must be the same as the
- * data_len given in UAES_CCM_Init. Otherwise, the authentication will
- * fail.
+ * data_len given at message initialization.
  *
  * Prefer disjoint buffers or exact in-place use (input == output). If the
  * data ranges partially overlap, output must start before input to avoid
@@ -1024,14 +994,14 @@ extern void UAES_CCM_Decrypt(UAES_CCM_Ctx_t *ctx,
  *
  * This function MUST be called after UAES_CCM_Encrypt or UAES_CCM_Decrypt.
  * The total length of the encrypted/decrypted data must be exactly the same as
- * the data_len given in UAES_CCM_Init.
+ * the data_len given at message initialization.
  * If tag_len is invalid or differs from the initialized length, nothing is
  * written to tag.
  *
  * @param ctx The CCM context to use.
  * @param tag The buffer to write the tag to.
  * @param tag_len The length of the tag in bytes, must be the same as the
- * tag_len given in UAES_CCM_Init.
+ * tag_len given at message initialization.
  */
 extern void UAES_CCM_GenerateTag(const UAES_CCM_Ctx_t *ctx,
                                  uint8_t *tag,
@@ -1040,13 +1010,13 @@ extern void UAES_CCM_GenerateTag(const UAES_CCM_Ctx_t *ctx,
 /**
  * @brief Verify the authentication tag.
  *
- * Invalid lengths, lengths different from Init, and rejected contexts return
- * false without reading tag. Valid-length tags are compared in full without
+ * Invalid or mismatched lengths and rejected contexts return false without
+ * reading tag. Valid-length tags are compared in full without
  * returning at the first mismatch.
  * @param ctx The CCM context to use.
  * @param tag The tag to verify.
  * @param tag_len The length of the tag in bytes, must be the same as the
- * tag_len given in UAES_CCM_Init.
+ * tag_len given at message initialization.
  * @return true if the tag matches, false otherwise.
  */
 extern bool UAES_CCM_VerifyTag(const UAES_CCM_Ctx_t *ctx,
@@ -1060,8 +1030,7 @@ extern bool UAES_CCM_VerifyTag(const UAES_CCM_Ctx_t *ctx,
  * apply here.
  * Any length rejected by UAES_CCM_Init leaves output and tag unchanged.
  *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param nonce The nonce to use. A same nonce/key pair must not be reused.
  * @param nonce_len The length of the nonce in bytes. It must be between 7~13.
  * @param aad The AAD to add.
@@ -1071,9 +1040,9 @@ extern bool UAES_CCM_VerifyTag(const UAES_CCM_Ctx_t *ctx,
  * @param data_len The length of the data in bytes.
  * @param tag The buffer to write the tag to.
  * @param tag_len The length of the tag in bytes; even and between 4~16.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_CCM_SimpleEncrypt(const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_CCM_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                                    const uint8_t *nonce,
                                    uint8_t nonce_len,
                                    const uint8_t *aad,
@@ -1095,8 +1064,7 @@ extern void UAES_CCM_SimpleEncrypt(const uint8_t *key,
  * Always check the return value before using output. The expected tag length
  * must be fixed by the application, not selected from an untrusted message.
  *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param nonce The nonce to use. A same nonce/key pair must not be reused.
  * @param nonce_len The length of the nonce in bytes. It must be between 7~13.
  * @param aad The AAD to add.
@@ -1108,8 +1076,7 @@ extern void UAES_CCM_SimpleEncrypt(const uint8_t *key,
  * @param tag_len The expected tag length in bytes; even and between 4~16.
  * @return true if the tag matches, false otherwise.
  */
-extern bool UAES_CCM_SimpleDecrypt(const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_CCM_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                                    const uint8_t *nonce,
                                    uint8_t nonce_len,
                                    const uint8_t *aad,
@@ -1124,7 +1091,7 @@ extern bool UAES_CCM_SimpleDecrypt(const uint8_t *key,
 
 #if UAES_ENABLE_GCM
 typedef struct {
-    UAES_AES_Ctx_t aes_ctx;
+    const UAES_AES_Ctx_t *aes_ctx;
     uint8_t counter[16];
     size_t data_len;
     size_t aad_len;
@@ -1142,7 +1109,7 @@ typedef struct {
  *
  * Use a nonempty IV, preferably 12 bytes (96 bits). Never reuse an IV with
  * the same key. An empty IV invalidates the context, including any previous
- * initialization. Until a successful Init, AddAad, Encrypt, Decrypt and
+ * initialization. Until reinitialized, AddAad, Encrypt, Decrypt and
  * GenerateTag do nothing and VerifyTag returns false.
  *
  * Supported tag lengths are 4, 8, 12, 13, 14, 15 and 16 bytes (NIST SP 800-38D,
@@ -1154,25 +1121,22 @@ typedef struct {
  * SimpleDecrypt.
  *
  * @param ctx The context to initialize.
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The initialization vector to use.
  * @param iv_len The length of the initialization vector in bytes.
+ * @return true on success. On failure, the message context is cleared.
  */
-extern void UAES_GCM_Init(UAES_GCM_Ctx_t *ctx,
-                          const uint8_t *key,
-                          size_t key_len,
+extern bool UAES_GCM_Init(UAES_GCM_Ctx_t *ctx,
+                          const UAES_AES_Ctx_t *key,
                           const uint8_t *iv,
                           size_t iv_len);
 
 /**
  * @brief Add AAD (Additional Authenticate Data).
  *
- * This function MUST be called after UAES_GCM_Init and before UAES_GCM_Encrypt
- * or UAES_GCM_Decrypt. To make the library smaller, this condition is not
- * checked. If this condition is not met, the result is undefined.
- *
- * This function can be called multiple times to to process long AAD in chunks.
+ * Add AAD after a successful Init and before UAES_GCM_Encrypt
+ * or UAES_GCM_Decrypt. Call order is the caller's responsibility.
+ * This function can be called multiple times to process long AAD in chunks.
  *
  * @param ctx The GCM context to use.
  * @param aad The AAD to add.
@@ -1254,9 +1218,9 @@ extern bool UAES_GCM_VerifyTag(const UAES_GCM_Ctx_t *ctx,
  * @brief Simple function for encrypting and generating tag using GCM mode.
  *
  * Follow the tag limits in UAES_GCM_Init and buffer rules in UAES_GCM_Encrypt.
- * An empty IV or invalid tag length leaves output and tag unchanged.
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * An invalid key, empty IV or invalid tag length leaves both
+ * output and tag unchanged.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The initialization vector to use.
  * @param iv_len The length of the initialization vector in bytes.
  * @param aad The AAD to add.
@@ -1266,9 +1230,9 @@ extern bool UAES_GCM_VerifyTag(const UAES_GCM_Ctx_t *ctx,
  * @param data_len The length of the data in bytes.
  * @param tag The buffer to write the tag to.
  * @param tag_len The tag length in bytes: 4, 8, 12, 13, 14, 15 or 16.
+ * @return true on success. On failure, output buffers are unchanged.
  */
-extern void UAES_GCM_SimpleEncrypt(const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_GCM_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                                    const uint8_t *iv,
                                    size_t iv_len,
                                    const uint8_t *aad,
@@ -1283,14 +1247,13 @@ extern void UAES_GCM_SimpleEncrypt(const uint8_t *key,
  * @brief Simple function for decrypting and verifying tag using GCM mode.
  *
  * All the rules of UAES_GCM_SimpleEncrypt apply here.
- * An empty IV or invalid tag length returns false without reading input or
- * tag and leaves output unchanged. For valid lengths, a tag mismatch returns
- * false and clears data_len bytes of output even for in-place use. Always
- * check the return value before using output. Use the trusted expected length
- * described in UAES_GCM_Init.
+ * An invalid key, empty IV or invalid tag length returns false
+ * without reading input or tag and leaves output unchanged. For valid
+ * lengths, a tag mismatch returns false and clears data_len bytes of
+ * output even for in-place use. Always check the return value before using
+ * output. Use the trusted expected length described in UAES_GCM_Init.
  *
- * @param key The key to use.
- * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
+ * @param key The prepared AES key. See the KeyInit lifetime requirements.
  * @param iv The initialization vector to use.
  * @param iv_len The length of the initialization vector in bytes.
  * @param aad The AAD to use.
@@ -1302,8 +1265,7 @@ extern void UAES_GCM_SimpleEncrypt(const uint8_t *key,
  * @param tag_len The expected length in bytes: 4, 8, 12, 13, 14, 15 or 16.
  * @return true if the tag matches, false otherwise.
  */
-extern bool UAES_GCM_SimpleDecrypt(const uint8_t *key,
-                                   size_t key_len,
+extern bool UAES_GCM_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                                    const uint8_t *iv,
                                    size_t iv_len,
                                    const uint8_t *aad,

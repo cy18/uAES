@@ -58,7 +58,7 @@ static const char UAES_BM_MODE_STR[UAES_BM_END][8] = {
 typedef struct {
     UAES_BM_Mode_t mode;
     size_t key_len;
-    size_t size_of_ctx;
+    size_t size_of_ctx; // One prepared key plus the mode state, if any.
     size_t watermark_none;
     size_t watermark_init;
     size_t watermark_process;

@@ -1,5 +1,6 @@
 /* MIT License. Copyright (c) 2026 Yu Chen. See ../LICENSE. */
 #include "uaes.h"
+#include "test_key.h"
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,20 +41,20 @@ static uint8_t Byte(const uint8_t *data, size_t size, size_t pos)
     return (pos < size) ? data[pos] : 0u;
 }
 
-static void Init(TestContext *ctx, bool ccm, const uint8_t *key, size_t key_len,
+static void Init(TestContext *ctx, bool ccm, const UAES_AES_Ctx_t *key,
                  const uint8_t *nonce, uint8_t nonce_len, size_t aad_len,
                  size_t data_len, uint8_t tag_len)
 {
     (void)ccm; (void)aad_len; (void)data_len; (void)tag_len;
 #if UAES_ENABLE_CCM
     if (ccm) {
-        UAES_CCM_Init(&ctx->ccm, key, key_len, nonce, nonce_len,
-                      aad_len, data_len, tag_len);
+        Require(UAES_CCM_Init(&ctx->ccm, key, nonce, nonce_len,
+                              aad_len, data_len, tag_len), "CCM Init");
         return;
     }
 #endif
 #if UAES_ENABLE_GCM
-    UAES_GCM_Init(&ctx->gcm, key, key_len, nonce, nonce_len);
+    Require(UAES_GCM_Init(&ctx->gcm, key, nonce, nonce_len), "GCM Init");
 #endif
 }
 
@@ -109,7 +110,7 @@ static bool Verify(const TestContext *ctx, bool ccm, const uint8_t *tag, uint8_t
 #endif
 }
 
-static bool SimpleDecrypt(bool ccm, const uint8_t *key, size_t key_len,
+static bool SimpleDecrypt(bool ccm, const UAES_AES_Ctx_t *key,
                           const uint8_t *nonce, uint8_t nonce_len,
                           const uint8_t *aad, size_t aad_len,
                           const uint8_t *input, uint8_t *output, size_t len,
@@ -118,12 +119,12 @@ static bool SimpleDecrypt(bool ccm, const uint8_t *key, size_t key_len,
     (void)ccm;
 #if UAES_ENABLE_CCM
     if (ccm) {
-        return UAES_CCM_SimpleDecrypt(key, key_len, nonce, nonce_len, aad,
+        return UAES_CCM_SimpleDecrypt(key, nonce, nonce_len, aad,
                                      aad_len, input, output, len, tag, tag_len);
     }
 #endif
 #if UAES_ENABLE_GCM
-    return UAES_GCM_SimpleDecrypt(key, key_len, nonce, nonce_len, aad,
+    return UAES_GCM_SimpleDecrypt(key, nonce, nonce_len, aad,
                                  aad_len, input, output, len, tag, tag_len);
 #else
     return false;
@@ -152,17 +153,20 @@ static void TestWrap(size_t len)
         0xafu, 0xc4u, 0x64u, 0x6bu, 0xf1u, 0x98u, 0xdau, 0xa3u,
         0xcfu, 0x94u, 0xfdu, 0x49u, 0xe9u, 0xd1u, 0xafu, 0x2du
     };
-    const uint8_t key[16u] = { 0u };
+    const UAES_Key128_t key = { { 0u } };
+    UAES_AES_Ctx_t aes;
+    UAES_KeyInit128(&aes, &key);
     const uint8_t plain[48u] = { 0u };
     uint8_t output[48u];
     uint8_t tag[16u];
-    UAES_GCM_SimpleEncrypt(key, sizeof(key), iv, sizeof(iv), NULL, 0u,
-                          plain, output, len, tag, sizeof(tag));
+    Require(UAES_GCM_SimpleEncrypt(&aes, iv, sizeof(iv), NULL, 0u,
+                                  plain, output, len, tag, sizeof(tag)),
+            "GCM inc32 encryption");
     Equal(expected, output, len, "GCM inc32 ciphertext");
     if (len == sizeof(plain)) {
         Equal(expected_tag, tag, sizeof(tag), "GCM inc32 tag / J0 recovery");
     }
-    Require(UAES_GCM_SimpleDecrypt(key, sizeof(key), iv, sizeof(iv), NULL, 0u,
+    Require(UAES_GCM_SimpleDecrypt(&aes, iv, sizeof(iv), NULL, 0u,
                                   output, output, len, tag, sizeof(tag)),
             "GCM inc32 decryption tag");
     Equal(plain, output, len, "GCM inc32 plaintext");
@@ -219,8 +223,10 @@ static void TestCase(const uint8_t *data, size_t size)
     for (size_t i = 0u; i < nonce_len; ++i) { nonce[i] = Byte(data, size, 40u + i); }
     for (size_t i = 0u; i < aad_len; ++i) { aad[i] = Byte(data, size, 72u + i); }
     for (size_t i = 0u; i < len; ++i) { plain[i] = Byte(data, size, 328u + i); }
+    UAES_AES_Ctx_t aes;
+    Require(InitTestKey(&aes, key, key_len), "prepare key");
     TestContext ctx;
-    Init(&ctx, ccm, key, key_len, nonce, nonce_len, aad_len, len, tag_len);
+    Init(&ctx, ccm, &aes, nonce, nonce_len, aad_len, len, tag_len);
     AddAad(&ctx, ccm, aad, aad_len);
     Xcrypt(&ctx, ccm, true, plain, cipher, len);
     Tag(&ctx, ccm, tag, tag_len);
@@ -230,7 +236,7 @@ static void TestCase(const uint8_t *data, size_t size)
     uint8_t untouched = 0xa5u;
     Tag(&ctx, ccm, &untouched, 17u);
     Require(untouched == 0xa5u, "rejected generation writes nothing");
-    Init(&ctx, ccm, key, key_len, nonce, nonce_len, aad_len, len, tag_len);
+    Init(&ctx, ccm, &aes, nonce, nonce_len, aad_len, len, tag_len);
     AddAad(&ctx, ccm, NULL, 0u);
     for (size_t pos = 0u; pos < aad_len;) {
         size_t part = (aad_len - pos < chunk) ? aad_len - pos : chunk;
@@ -248,10 +254,10 @@ static void TestCase(const uint8_t *data, size_t size)
     Equal(cipher, &out[1u], len, "encryption chunk invariant");
     Equal(tag, tag_stream, tag_len, "tag chunk invariant");
     Require((out[0u] == 0xa5u) && (out[len + 1u] == 0xa5u), "output guards");
-    Require(SimpleDecrypt(ccm, key, key_len, nonce, nonce_len, aad, aad_len,
+    Require(SimpleDecrypt(ccm, &aes, nonce, nonce_len, aad, aad_len,
                           cipher, &out[1u], len, tag, tag_len), "one-shot round trip");
     Equal(plain, &out[1u], len, "one-shot plaintext");
-    Init(&ctx, ccm, key, key_len, nonce, nonce_len, aad_len, len, tag_len);
+    Init(&ctx, ccm, &aes, nonce, nonce_len, aad_len, len, tag_len);
     AddAad(&ctx, ccm, aad, aad_len);
     if (len > 0u) { (void)memcpy(&out[1u], cipher, len); }
     for (size_t pos = 0u; pos < len;) {
@@ -262,7 +268,7 @@ static void TestCase(const uint8_t *data, size_t size)
     Require(Verify(&ctx, ccm, tag, tag_len), "chunked in-place decryption tag");
     Equal(plain, &out[1u], len, "chunked in-place plaintext");
     tag[Byte(data, size, 7u) % tag_len] ^= 1u;
-    Require(!SimpleDecrypt(ccm, key, key_len, nonce, nonce_len, aad, aad_len,
+    Require(!SimpleDecrypt(ccm, &aes, nonce, nonce_len, aad, aad_len,
                            cipher, &out[1u], len, tag, tag_len), "tampered tag rejected");
     for (size_t i = 1u; i <= len; ++i) { Require(out[i] == 0u, "failed output cleared"); }
     Require((out[0u] == 0xa5u) && (out[len + 1u] == 0xa5u), "failure guards");

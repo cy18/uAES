@@ -26,6 +26,7 @@
  */
 
 #include "uaes.h"
+#include "test_key.h"
 
 #include "test_port.h"
 
@@ -39,6 +40,8 @@ static size_t s_fail_num = 0u;
 
 #define TEST_DATA_MAX_LEN 64u
 
+#if UAES_ENABLE_ECB || UAES_ENABLE_CBC || UAES_ENABLE_CFB \
+    || UAES_ENABLE_CTR || UAES_ENABLE_OFB || UAES_ENABLE_CCM || UAES_ENABLE_GCM
 static bool CheckTestDataLength(size_t data_len)
 {
     if (data_len > TEST_DATA_MAX_LEN) {
@@ -48,6 +51,7 @@ static bool CheckTestDataLength(size_t data_len)
     }
     return true;
 }
+#endif
 
 static void CheckData(const uint8_t *expected,
                       const uint8_t *actual,
@@ -64,7 +68,6 @@ static void CheckData(const uint8_t *expected,
     }
 }
 
-#if (UAES_ENABLE_CCM == 1) || (UAES_ENABLE_GCM == 1)
 static void CheckCondition(bool condition, const char *msg)
 {
     if (condition) {
@@ -75,6 +78,7 @@ static void CheckCondition(bool condition, const char *msg)
     }
 }
 
+#if UAES_ENABLE_CCM || UAES_ENABLE_GCM
 // Select a key size that is available in single-key CI configurations.
 #if UAES_ENABLE_128
 #define AUTH_TEST_KEY_LEN 16u
@@ -118,22 +122,19 @@ static void TestEcbCase(const uint8_t *KEY,
                         const uint8_t *OUT,
                         size_t data_len)
 {
-    UAES_ECB_Ctx_t ctx;
     uint8_t result[TEST_DATA_MAX_LEN];
     if (!CheckTestDataLength(data_len)) {
         return;
     }
     // Encrypt
-    UAES_ECB_Init(&ctx, KEY, key_len);
-    UAES_ECB_Encrypt(&ctx, IN, result, data_len);
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, KEY, key_len), "vector key");
+    CheckCondition(UAES_ECB_Encrypt(&aes, IN, result, data_len),
+                   "UAES_ECB_Encrypt");
     CheckData(OUT, result, data_len, "UAES_ECB_Encrypt");
-    UAES_ECB_SimpleEncrypt(KEY, key_len, IN, result, data_len);
-    // Decrypt
-    CheckData(OUT, result, data_len, "UAES_ECB_SimpleEncrypt");
-    UAES_ECB_Decrypt(&ctx, OUT, result, data_len);
+    CheckCondition(UAES_ECB_Decrypt(&aes, OUT, result, data_len),
+                   "UAES_ECB_Decrypt");
     CheckData(IN, result, data_len, "UAES_ECB_Decrypt");
-    UAES_ECB_SimpleDecrypt(KEY, key_len, OUT, result, data_len);
-    CheckData(IN, result, data_len, "UAES_ECB_SimpleDecrypt");
 }
 
 static void TestECB(void)
@@ -190,18 +191,22 @@ static void TestCbcCase(const uint8_t *KEY,
         return;
     }
     // Encrypt
-    UAES_CBC_Init(&ctx, KEY, key_len, IV);
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, KEY, key_len), "vector key");
+    CheckCondition(UAES_CBC_Init(&ctx, &aes, IV), "UAES_CBC_Init");
     (void)memcpy(result, IN, data_len);
     UAES_CBC_Encrypt(&ctx, result, result, data_len);
     CheckData(OUT, result, data_len, "UAES_CBC_Encrypt");
-    UAES_CBC_SimpleEncrypt(KEY, key_len, IV, IN, result, data_len);
+    CheckCondition(UAES_CBC_SimpleEncrypt(&aes, IV, IN, result, data_len),
+                   "UAES_CBC_SimpleEncrypt");
     CheckData(OUT, result, data_len, "UAES_CBC_SimpleEncrypt");
     // Decrypt
-    UAES_CBC_Init(&ctx, KEY, key_len, IV);
+    CheckCondition(UAES_CBC_Init(&ctx, &aes, IV), "UAES_CBC_Init");
     (void)memcpy(result, OUT, data_len);
     UAES_CBC_Decrypt(&ctx, result, result, data_len);
     CheckData(IN, result, data_len, "UAES_CBC_Decrypt");
-    UAES_CBC_SimpleDecrypt(KEY, key_len, IV, OUT, result, data_len);
+    CheckCondition(UAES_CBC_SimpleDecrypt(&aes, IV, OUT, result, data_len),
+                   "UAES_CBC_SimpleDecrypt");
     CheckData(IN, result, data_len, "UAES_CBC_SimpleDecrypt");
 }
 
@@ -285,13 +290,17 @@ static void TestCfbCase(const uint8_t *KEY,
     }
 
     // Encrypt whole array at once
-    UAES_CFB_Init(&ctx, segment_size, KEY, key_len, IV);
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, KEY, key_len), "vector key");
+    CheckCondition(UAES_CFB_Init(&ctx, &aes, segment_size, IV), "UAES_CFB_Init");
     UAES_CFB_Encrypt(&ctx, PT, result, data_len);
     CheckData(CT, result, data_len, "UAES_CFB_Encrypt");
-    UAES_CFB_SimpleEncrypt(segment_size, KEY, key_len, IV, PT, result, data_len);
+    CheckCondition(UAES_CFB_SimpleEncrypt(&aes, segment_size, IV, PT, result,
+                                          data_len),
+                   "UAES_CFB_SimpleEncrypt");
     CheckData(CT, result, data_len, "UAES_CFB_SimpleEncrypt");
     // Encrypt the array by random chunks
-    UAES_CFB_Init(&ctx, segment_size, KEY, key_len, IV);
+    CheckCondition(UAES_CFB_Init(&ctx, &aes, segment_size, IV), "UAES_CFB_Init");
     size_t pos = 0u;
     while (pos < data_len) {
         size_t chunk = (size_t)rand() % (data_len - pos);
@@ -306,13 +315,15 @@ static void TestCfbCase(const uint8_t *KEY,
     }
     CheckData(CT, result, data_len, "UAES_CFB_Encrypt by chunk");
     // Decrypt whole array at once
-    UAES_CFB_Init(&ctx, segment_size, KEY, key_len, IV);
+    CheckCondition(UAES_CFB_Init(&ctx, &aes, segment_size, IV), "UAES_CFB_Init");
     UAES_CFB_Decrypt(&ctx, CT, result, data_len);
     CheckData(PT, result, data_len, "UAES_CFB_Decrypt");
-    UAES_CFB_SimpleDecrypt(segment_size, KEY, key_len, IV, CT, result, data_len);
+    CheckCondition(UAES_CFB_SimpleDecrypt(&aes, segment_size, IV, CT, result,
+                                          data_len),
+                   "UAES_CFB_SimpleDecrypt");
     CheckData(PT, result, data_len, "UAES_CFB_SimpleDecrypt");
     // Decrypt the array by random chunks
-    UAES_CFB_Init(&ctx, segment_size, KEY, key_len, IV);
+    CheckCondition(UAES_CFB_Init(&ctx, &aes, segment_size, IV), "UAES_CFB_Init");
     pos = 0u;
     while (pos < data_len) {
         size_t chunk = (size_t)rand() % (data_len - pos);
@@ -474,20 +485,24 @@ static void TestCfb1Case(const uint8_t *KEY,
     uint8_t result[8u];
     UAES_CFB1_Ctx_t ctx;
     // Test encrypt
-    UAES_CFB1_Init(&ctx, KEY, key_len, IV);
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, KEY, key_len), "vector key");
+    CheckCondition(UAES_CFB1_Init(&ctx, &aes, IV), "UAES_CFB1_Init");
     memset(result, 0u, sizeof(result));
     UAES_CFB1_Encrypt(&ctx, pt, result, bit_len);
     CheckData(ct, result, (bit_len + 7u) / 8u, "UAES_CFB1_Encrypt");
     memset(result, 0u, sizeof(result));
-    UAES_CFB1_SimpleEncrypt(KEY, key_len, IV, pt, result, bit_len);
+    CheckCondition(UAES_CFB1_SimpleEncrypt(&aes, IV, pt, result, bit_len),
+                   "UAES_CFB1_SimpleEncrypt");
     CheckData(ct, result, (bit_len + 7u) / 8u, "UAES_CFB1_SimpleEncrypt");
     // Test decrypt
-    UAES_CFB1_Init(&ctx, KEY, key_len, IV);
+    CheckCondition(UAES_CFB1_Init(&ctx, &aes, IV), "UAES_CFB1_Init");
     memset(result, 0u, sizeof(result));
     UAES_CFB1_Decrypt(&ctx, ct, result, bit_len);
     CheckData(pt, result, (bit_len + 7u) / 8u, "UAES_CFB1_Decrypt");
     memset(result, 0u, sizeof(result));
-    UAES_CFB1_SimpleDecrypt(KEY, key_len, IV, ct, result, bit_len);
+    CheckCondition(UAES_CFB1_SimpleDecrypt(&aes, IV, ct, result, bit_len),
+                   "UAES_CFB1_SimpleDecrypt");
     CheckData(pt, result, (bit_len + 7u) / 8u, "UAES_CFB1_SimpleDecrypt");
 }
 
@@ -504,34 +519,38 @@ static void TestCfb1Long(size_t key_len, uint8_t last_plain)
     for (size_t i = 0u; i < key_len; ++i) {
         key[i] = (uint8_t)i;
     }
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, key, key_len), "CFB1 long key");
     memset(plain, 0xFF, sizeof(plain));
     plain[256u] = last_plain;
 
     // Only the MSB of byte 256 should change between 2048 and 2049 bits.
     memset(result, 0x35, sizeof(result));
-    UAES_CFB1_Init(&ctx, key, key_len, iv);
+    CheckCondition(UAES_CFB1_Init(&ctx, &aes, iv), "UAES_CFB1_Init");
     UAES_CFB1_Encrypt(&ctx, plain, result, 2048u);
     cipher[256u] = 0x35u;
     CheckData(cipher, result, sizeof(result), "CFB1 encrypt 2048 bits");
 
     memset(result, 0x35, sizeof(result));
-    UAES_CFB1_SimpleEncrypt(key, key_len, iv, plain, result, 2049u);
+    CheckCondition(UAES_CFB1_SimpleEncrypt(&aes, iv, plain, result, 2049u),
+                   "UAES_CFB1_SimpleEncrypt");
     cipher[256u] = 0xB5u;
     CheckData(cipher, result, sizeof(result), "CFB1 encrypt 2049 bits");
 
     cipher[256u] = 0xA5u;
     memcpy(result, cipher, sizeof(result));
-    UAES_CFB1_Init(&ctx, key, key_len, iv);
+    CheckCondition(UAES_CFB1_Init(&ctx, &aes, iv), "UAES_CFB1_Init");
     UAES_CFB1_Decrypt(&ctx, result, result, 2056u);
     CheckData(plain, result, sizeof(result), "CFB1 decrypt 2056 bits in place");
 
     memcpy(result, plain, sizeof(result));
-    UAES_CFB1_Init(&ctx, key, key_len, iv);
+    CheckCondition(UAES_CFB1_Init(&ctx, &aes, iv), "UAES_CFB1_Init");
     UAES_CFB1_Encrypt(&ctx, result, result, 2056u);
     CheckData(cipher, result, sizeof(result), "CFB1 encrypt 2056 bits in place");
 
     memset(result, 0xDA, sizeof(result));
-    UAES_CFB1_SimpleDecrypt(key, key_len, iv, cipher, result, 2049u);
+    CheckCondition(UAES_CFB1_SimpleDecrypt(&aes, iv, cipher, result, 2049u),
+                   "UAES_CFB1_SimpleDecrypt");
     plain[256u] = 0x5Au;
     CheckData(plain, result, sizeof(result), "CFB1 decrypt 2049 bits");
 }
@@ -607,13 +626,16 @@ static void TestOfbCase(const uint8_t *KEY,
     }
 
     // Encrypt whole array at once
-    UAES_OFB_Init(&ctx, KEY, key_len, IV);
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, KEY, key_len), "vector key");
+    CheckCondition(UAES_OFB_Init(&ctx, &aes, IV), "UAES_OFB_Init");
     UAES_OFB_Encrypt(&ctx, PT, result, data_len);
     CheckData(CT, result, data_len, "UAES_OFB_Encrypt");
-    UAES_OFB_SimpleEncrypt(KEY, key_len, IV, PT, result, data_len);
+    CheckCondition(UAES_OFB_SimpleEncrypt(&aes, IV, PT, result, data_len),
+                   "UAES_OFB_SimpleEncrypt");
     CheckData(CT, result, data_len, "UAES_OFB_SimpleEncrypt");
     // Encrypt the array by random chunks
-    UAES_OFB_Init(&ctx, KEY, key_len, IV);
+    CheckCondition(UAES_OFB_Init(&ctx, &aes, IV), "UAES_OFB_Init");
     size_t pos = 0u;
     while (pos < data_len) {
         size_t chunk = (size_t)rand() % (data_len - pos);
@@ -628,13 +650,14 @@ static void TestOfbCase(const uint8_t *KEY,
     }
     CheckData(CT, result, data_len, "UAES_OFB_Encrypt by chunk");
     // Decrypt whole array at once
-    UAES_OFB_Init(&ctx, KEY, key_len, IV);
+    CheckCondition(UAES_OFB_Init(&ctx, &aes, IV), "UAES_OFB_Init");
     UAES_OFB_Decrypt(&ctx, CT, result, data_len);
     CheckData(PT, result, data_len, "UAES_OFB_Decrypt");
-    UAES_OFB_SimpleDecrypt(KEY, key_len, IV, CT, result, data_len);
+    CheckCondition(UAES_OFB_SimpleDecrypt(&aes, IV, CT, result, data_len),
+                   "UAES_OFB_SimpleDecrypt");
     CheckData(PT, result, data_len, "UAES_OFB_SimpleDecrypt");
     // Decrypt the array by random chunks
-    UAES_OFB_Init(&ctx, KEY, key_len, IV);
+    CheckCondition(UAES_OFB_Init(&ctx, &aes, IV), "UAES_OFB_Init");
     pos = 0u;
     while (pos < data_len) {
         size_t chunk = (size_t)rand() % (data_len - pos);
@@ -737,13 +760,17 @@ static void TestCtrCase(const uint8_t *KEY,
     }
 
     // Encrypt whole array at once
-    UAES_CTR_Init(&ctx, KEY, key_len, NONCE, nonce_len);
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, KEY, key_len), "vector key");
+    CheckCondition(UAES_CTR_Init(&ctx, &aes, NONCE, nonce_len), "UAES_CTR_Init");
     UAES_CTR_Encrypt(&ctx, IN, result, data_len);
     CheckData(OUT, result, data_len, "UAES_CTR_Encrypt");
-    UAES_CTR_SimpleEncrypt(KEY, key_len, NONCE, nonce_len, IN, result, data_len);
+    CheckCondition(UAES_CTR_SimpleEncrypt(&aes, NONCE, nonce_len, IN, result,
+                                          data_len),
+                   "UAES_CTR_SimpleEncrypt");
     CheckData(OUT, result, data_len, "UAES_CTR_SimpleEncrypt");
     // Encrypt the array by random chunks
-    UAES_CTR_Init(&ctx, KEY, key_len, NONCE, nonce_len);
+    CheckCondition(UAES_CTR_Init(&ctx, &aes, NONCE, nonce_len), "UAES_CTR_Init");
     size_t pos = 0u;
     while (pos < data_len) {
         size_t chunk = (size_t)rand() % (data_len - pos);
@@ -758,19 +785,15 @@ static void TestCtrCase(const uint8_t *KEY,
     }
     CheckData(OUT, result, data_len, "UAES_CTR_Encrypt");
     // Decrypt whole array at once
-    UAES_CTR_Init(&ctx, KEY, key_len, NONCE, nonce_len);
+    CheckCondition(UAES_CTR_Init(&ctx, &aes, NONCE, nonce_len), "UAES_CTR_Init");
     UAES_CTR_Decrypt(&ctx, OUT, result, data_len);
     CheckData(IN, result, data_len, "UAES_CTR_Decrypt");
-    UAES_CTR_SimpleDecrypt(KEY,
-                           key_len,
-                           NONCE,
-                           nonce_len,
-                           OUT,
-                           result,
-                           data_len);
+    CheckCondition(UAES_CTR_SimpleDecrypt(&aes, NONCE, nonce_len, OUT, result,
+                                          data_len),
+                   "UAES_CTR_SimpleDecrypt");
     CheckData(IN, result, data_len, "UAES_CTR_SimpleDecrypt");
     // Decrypt the array by random chunks
-    UAES_CTR_Init(&ctx, KEY, key_len, NONCE, nonce_len);
+    CheckCondition(UAES_CTR_Init(&ctx, &aes, NONCE, nonce_len), "UAES_CTR_Init");
     pos = 0u;
     while (pos < data_len) {
         size_t chunk = (size_t)rand() % (data_len - pos);
@@ -890,7 +913,11 @@ static void TestCcmCase(const uint8_t *KEY,
         return;
     }
     // Test encryption at once
-    UAES_CCM_Init(&ctx, KEY, key_len, NONCE, nonce_len, 0u, data_len, tag_len);
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, KEY, key_len), "vector key");
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, NONCE, nonce_len, 0u, data_len,
+                                 tag_len),
+                   "CCM Init");
     UAES_CCM_Encrypt(&ctx, IN, result, data_len);
     UAES_CCM_GenerateTag(&ctx, tag_out, tag_len);
     CheckDataAndTag(OUT,
@@ -900,17 +927,9 @@ static void TestCcmCase(const uint8_t *KEY,
                     tag_out,
                     tag_len,
                     "UAES_CCM_Encrypt");
-    UAES_CCM_SimpleEncrypt(KEY,
-                           key_len,
-                           NONCE,
-                           nonce_len,
-                           NULL,
-                           0u,
-                           IN,
-                           result,
-                           data_len,
-                           tag_out,
-                           tag_len);
+    CheckCondition(UAES_CCM_SimpleEncrypt(&aes, NONCE, nonce_len, NULL, 0u, IN,
+                                          result, data_len, tag_out, tag_len),
+                   "UAES_CCM_SimpleEncrypt");
     CheckDataAndTag(OUT,
                     result,
                     data_len,
@@ -919,7 +938,9 @@ static void TestCcmCase(const uint8_t *KEY,
                     tag_len,
                     "UAES_SimpleEncrypt");
     // Test encryption by random chunks
-    UAES_CCM_Init(&ctx, KEY, key_len, NONCE, nonce_len, 0u, data_len, tag_len);
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, NONCE, nonce_len, 0u, data_len,
+                                 tag_len),
+                   "CCM Init");
     size_t pos = 0u;
     while (pos < data_len) {
         size_t chunk = (size_t)rand() % (data_len - pos);
@@ -941,7 +962,9 @@ static void TestCcmCase(const uint8_t *KEY,
                     tag_len,
                     "UAES_CCM_Encrypt");
     // Test decryption at once
-    UAES_CCM_Init(&ctx, KEY, key_len, NONCE, nonce_len, 0u, data_len, tag_len);
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, NONCE, nonce_len, 0u, data_len,
+                                 tag_len),
+                   "UAES_CCM_Init");
     // This is an intended call to make sure calling UAES_CCM_VerifyTag
     // after UAES_CCM_GenerateTag works correctly.
     (void)memcpy(result, OUT, data_len);
@@ -954,8 +977,7 @@ static void TestCcmCase(const uint8_t *KEY,
                     tag_out,
                     tag_len,
                     "UAES_CCM_Decrypt");
-    if (!UAES_CCM_SimpleDecrypt(KEY,
-                                key_len,
+    if (!UAES_CCM_SimpleDecrypt(&aes,
                                 NONCE,
                                 nonce_len,
                                 NULL,
@@ -971,7 +993,9 @@ static void TestCcmCase(const uint8_t *KEY,
         CheckData(IN, result, data_len, "UAES_CCM_SimpleDecrypt");
     }
     // Test decryption by random chunks
-    UAES_CCM_Init(&ctx, KEY, key_len, NONCE, nonce_len, 0u, data_len, tag_len);
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, NONCE, nonce_len, 0u, data_len,
+                                 tag_len),
+                   "UAES_CCM_Init");
     // This is an intended call to make sure calling UAES_CCM_VerifyTag
     // after UAES_CCM_GenerateTag works correctly.
     UAES_CCM_GenerateTag(&ctx, tag_out, tag_len);
@@ -1112,14 +1136,11 @@ static void TestCcmWithAadCase(const uint8_t *KEY,
         return;
     }
     // Test encryption at once
-    UAES_CCM_Init(&ctx,
-                  KEY,
-                  key_len,
-                  NONCE,
-                  nonce_len,
-                  aad_len,
-                  data_len,
-                  tag_len);
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, KEY, key_len), "vector key");
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, NONCE, nonce_len, aad_len, data_len,
+                                 tag_len),
+                   "CCM Init");
     UAES_CCM_AddAad(&ctx, AAD, aad_len);
     UAES_CCM_Encrypt(&ctx, IN, result, data_len);
     UAES_CCM_GenerateTag(&ctx, tag_out, tag_len);
@@ -1130,17 +1151,9 @@ static void TestCcmWithAadCase(const uint8_t *KEY,
                     tag_out,
                     tag_len,
                     "UAES_CCM_Encrypt");
-    UAES_CCM_SimpleEncrypt(KEY,
-                           key_len,
-                           NONCE,
-                           nonce_len,
-                           AAD,
-                           aad_len,
-                           IN,
-                           result,
-                           data_len,
-                           tag_out,
-                           tag_len);
+    CheckCondition(UAES_CCM_SimpleEncrypt(&aes, NONCE, nonce_len, AAD, aad_len, IN,
+                                          result, data_len, tag_out, tag_len),
+                   "UAES_CCM_SimpleEncrypt");
     CheckDataAndTag(OUT,
                     result,
                     data_len,
@@ -1149,14 +1162,9 @@ static void TestCcmWithAadCase(const uint8_t *KEY,
                     tag_len,
                     "UAES_SimpleEncrypt");
     // Test encryption by random chunks
-    UAES_CCM_Init(&ctx,
-                  KEY,
-                  key_len,
-                  NONCE,
-                  nonce_len,
-                  aad_len,
-                  data_len,
-                  tag_len);
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, NONCE, nonce_len, aad_len, data_len,
+                                 tag_len),
+                   "CCM Init");
     size_t pos = 0u;
     while (pos < aad_len) {
         size_t chunk = (size_t)rand() % (aad_len - pos);
@@ -1190,14 +1198,9 @@ static void TestCcmWithAadCase(const uint8_t *KEY,
                     tag_len,
                     "UAES_CCM_Encrypt");
     // Test decryption at once
-    UAES_CCM_Init(&ctx,
-                  KEY,
-                  key_len,
-                  NONCE,
-                  nonce_len,
-                  aad_len,
-                  data_len,
-                  tag_len);
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, NONCE, nonce_len, aad_len, data_len,
+                                 tag_len),
+                   "UAES_CCM_Init");
     UAES_CCM_AddAad(&ctx, AAD, aad_len);
     (void)memcpy(result, OUT, data_len);
     UAES_CCM_Decrypt(&ctx, result, result, data_len);
@@ -1211,8 +1214,7 @@ static void TestCcmWithAadCase(const uint8_t *KEY,
                     tag_out,
                     tag_len,
                     "UAES_CCM_Decrypt");
-    if (!UAES_CCM_SimpleDecrypt(KEY,
-                                key_len,
+    if (!UAES_CCM_SimpleDecrypt(&aes,
                                 NONCE,
                                 nonce_len,
                                 AAD,
@@ -1228,14 +1230,9 @@ static void TestCcmWithAadCase(const uint8_t *KEY,
         CheckData(IN, result, data_len, "UAES_CCM_SimpleDecrypt");
     }
     // Test decryption by random chunks
-    UAES_CCM_Init(&ctx,
-                  KEY,
-                  key_len,
-                  NONCE,
-                  nonce_len,
-                  aad_len,
-                  data_len,
-                  tag_len);
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, NONCE, nonce_len, aad_len, data_len,
+                                 tag_len),
+                   "UAES_CCM_Init");
     pos = 0u;
     while (pos < aad_len) {
         size_t chunk = (size_t)rand() % (aad_len - pos);
@@ -1404,7 +1401,10 @@ static void TestGcmCase(const uint8_t *KEY,
         return;
     }
     // Test encryption at once
-    UAES_GCM_Init(&ctx, KEY, key_len, IV, iv_len);
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, KEY, key_len), "vector key");
+    CheckCondition(UAES_GCM_Init(&ctx, &aes, IV, iv_len),
+                   "GCM Init");
     UAES_GCM_AddAad(&ctx, AAD, aad_len);
     UAES_GCM_Encrypt(&ctx, PT, result, data_len);
     UAES_GCM_GenerateTag(&ctx, tag_out, sizeof(tag_out));
@@ -1415,17 +1415,10 @@ static void TestGcmCase(const uint8_t *KEY,
                     tag_out,
                     tag_len,
                     "UAES_GCM_Encrypt");
-    UAES_GCM_SimpleEncrypt(KEY,
-                           key_len,
-                           IV,
-                           iv_len,
-                           AAD,
-                           aad_len,
-                           PT,
-                           result,
-                           data_len,
-                           tag_out,
-                           sizeof(tag_out));
+    CheckCondition(UAES_GCM_SimpleEncrypt(&aes, IV, iv_len, AAD, aad_len, PT,
+                                          result, data_len, tag_out,
+                                          sizeof(tag_out)),
+                   "UAES_GCM_SimpleEncrypt");
     CheckDataAndTag(CT,
                     result,
                     data_len,
@@ -1434,7 +1427,8 @@ static void TestGcmCase(const uint8_t *KEY,
                     tag_len,
                     "UAES_GCM_SimpleEncrypt");
     // Test encryption by random chunks
-    UAES_GCM_Init(&ctx, KEY, key_len, IV, iv_len);
+    CheckCondition(UAES_GCM_Init(&ctx, &aes, IV, iv_len),
+                   "GCM Init");
     UAES_GCM_AddAad(&ctx, AAD, aad_len);
     size_t pos = 0u;
     while (pos < data_len) {
@@ -1457,7 +1451,7 @@ static void TestGcmCase(const uint8_t *KEY,
                     tag_len,
                     "UAES_GCM_Encrypt");
     // Test decryption at once
-    UAES_GCM_Init(&ctx, KEY, key_len, IV, iv_len);
+    CheckCondition(UAES_GCM_Init(&ctx, &aes, IV, iv_len), "UAES_GCM_Init");
     UAES_GCM_AddAad(&ctx, AAD, aad_len);
     (void)memcpy(result, CT, data_len);
     UAES_GCM_Decrypt(&ctx, result, result, data_len);
@@ -1471,8 +1465,7 @@ static void TestGcmCase(const uint8_t *KEY,
                     tag_out,
                     tag_len,
                     "UAES_GCM_Decrypt");
-    if (!UAES_GCM_SimpleDecrypt(KEY,
-                                key_len,
+    if (!UAES_GCM_SimpleDecrypt(&aes,
                                 IV,
                                 iv_len,
                                 AAD,
@@ -1488,7 +1481,7 @@ static void TestGcmCase(const uint8_t *KEY,
         CheckData(PT, result, data_len, "UAES_GCM_SimpleDecrypt");
     }
     // Test decryption by random chunks
-    UAES_GCM_Init(&ctx, KEY, key_len, IV, iv_len);
+    CheckCondition(UAES_GCM_Init(&ctx, &aes, IV, iv_len), "UAES_GCM_Init");
     UAES_GCM_AddAad(&ctx, AAD, aad_len);
     (void)memcpy(result, CT, data_len);
     pos = 0u;
@@ -1692,16 +1685,31 @@ static void TestGcm(void)
 #if UAES_ENABLE_CCM
 static void TestCcmDataLengths(void)
 {
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN), "AEAD key");
     const uint8_t nonce[13u] = { 0u };
     UAES_CCM_Ctx_t ctx;
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, nonce, 13u, 1u, 1u, 8u),
+                   "CCM first message");
+    uint8_t byte = 0u;
+    UAES_CCM_AddAad(&ctx, &byte, 1u);
+    UAES_CCM_Encrypt(&ctx, &byte, &byte, 1u);
+    uint8_t expected[16u];
+    CheckCondition(UAES_CCM_SimpleEncrypt(&aes, nonce, 12u, NULL, 0u, NULL, NULL,
+                                          0u, expected, sizeof(expected)),
+                   "UAES_CCM_SimpleEncrypt");
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, nonce, 12u, 0u, 0u, 16u),
+                   "CCM restart with different lengths");
+    CheckCondition(UAES_CCM_VerifyTag(&ctx, expected, sizeof(expected)),
+                   "CCM restart resets message state");
     for (uint8_t n = 7u; n <= 13u; ++n) {
         // Only Init needs the declared message length. No large buffers.
         size_t max_len = 0u;
         for (size_t i = 0u; (i < 15u - n) && (i < sizeof(size_t)); ++i) {
             max_len = (max_len << 8u) | 0xFFu;
         }
-        UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, n,
-                      0u, max_len, 16u);
+        CheckCondition(UAES_CCM_Init(&ctx, &aes, nonce, n, 0u, max_len, 16u),
+                       "UAES_CCM_Init");
         CheckCondition(ctx.nonce_len != 0u, "CCM largest representable message");
         size_t remaining = max_len;
         for (uint8_t i = 15u; i > n; --i) {
@@ -1716,32 +1724,43 @@ static void TestCcmDataLengths(void)
         uint8_t out = 0xA5u;
         uint8_t tag[16u];
         (void)memset(tag, 0xA5, sizeof(tag));
-        UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, n,
-                      0u, too_long, 16u);
+        CheckCondition(!UAES_CCM_Init(&ctx, &aes, NULL, n, 0u, too_long, 16u),
+                       "CCM Init rejects oversized message");
+        CheckCondition(UAES_CCM_Init(&ctx, &aes, nonce, n, 0u, 0u, 16u),
+                       "CCM failed Init preserves shared key");
+        CheckCondition(UAES_CCM_Init(&ctx, &aes, nonce, n, 0u, max_len, 16u),
+                       "UAES_CCM_Init");
+        CheckCondition(!UAES_CCM_Init(&ctx, &aes, nonce, n, 0u, too_long, 16u),
+                       "UAES_CCM_Init rejection");
         UAES_CCM_AddAad(&ctx, NULL, 1u);
         UAES_CCM_Encrypt(&ctx, NULL, &out, 1u);
         UAES_CCM_Decrypt(&ctx, NULL, &out, 1u);
         UAES_CCM_GenerateTag(&ctx, tag, sizeof(tag));
         CheckCondition(!UAES_CCM_VerifyTag(&ctx, NULL, sizeof(tag)),
                        "CCM oversized message invalidates previous state");
-        UAES_CCM_SimpleEncrypt(NULL, AUTH_TEST_KEY_LEN, NULL, n, NULL, 0u,
-                               NULL, &out, too_long, tag, sizeof(tag));
-        CheckCondition(!UAES_CCM_SimpleDecrypt(NULL, AUTH_TEST_KEY_LEN, NULL, n,
-                           NULL, 0u, NULL, &out, SIZE_MAX, NULL, sizeof(tag)),
+        CheckCondition(!UAES_CCM_SimpleEncrypt(&aes, NULL, n, NULL, 0u, NULL, &out,
+                                               too_long, tag, sizeof(tag)),
+                       "UAES_CCM_SimpleEncrypt rejection");
+        CheckCondition(!UAES_CCM_SimpleDecrypt(&aes, NULL, n, NULL, 0u, NULL, &out,
+                                               SIZE_MAX, NULL, sizeof(tag)),
                        "CCM oversized message rejected");
         CheckCondition(out == 0xA5u, "CCM oversized message preserves output");
         for (size_t i = 0u; i < sizeof(tag); ++i) {
             CheckCondition(tag[i] == 0xA5u, "CCM oversized message preserves tag");
         }
     }
-    UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u, 0u, 0u, 16u);
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, nonce, 13u, 0u, 0u, 16u),
+                   "UAES_CCM_Init");
     uint8_t tag[16u];
     UAES_CCM_GenerateTag(&ctx, tag, sizeof(tag));
-    CheckCondition(UAES_CCM_VerifyTag(&ctx, tag, sizeof(tag)), "CCM data length recovery");
+    CheckCondition(UAES_CCM_VerifyTag(&ctx, tag, sizeof(tag)),
+                   "CCM data length recovery");
 }
 
 static void TestCcmTagBoundaries(void)
 {
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN), "AEAD key");
     const uint8_t nonce[13u] = { 0u };
     const uint8_t aad[3u] = { 1u, 2u, 3u };
     const uint8_t plain[33u] = { 4u, 5u, 6u };
@@ -1757,44 +1776,50 @@ static void TestCcmTagBoundaries(void)
         if (!legal) {
             uint8_t untouched = 0xA5u;
             // NULL buffers and nonzero lengths prove rejection before access.
-            UAES_CCM_Init(&ctx, NULL, AUTH_TEST_KEY_LEN, NULL, 13u, 3u, 33u, t);
+            CheckCondition(!UAES_CCM_Init(&ctx, &aes, NULL, 13u, 3u, 33u, t),
+                           "UAES_CCM_Init rejection");
             UAES_CCM_AddAad(&ctx, NULL, 3u);
             UAES_CCM_Encrypt(&ctx, NULL, &untouched, 33u);
             UAES_CCM_Decrypt(&ctx, NULL, &untouched, 33u);
             UAES_CCM_GenerateTag(&ctx, &untouched, 16u);
             CheckCondition(!UAES_CCM_VerifyTag(&ctx, NULL, 16u),
                            "CCM rejected Init cannot authenticate");
-            UAES_CCM_SimpleEncrypt(NULL, AUTH_TEST_KEY_LEN, NULL, 13u,
-                                   NULL, 3u, NULL, &untouched, 33u, &untouched, t);
-            CheckCondition(!UAES_CCM_SimpleDecrypt(NULL, AUTH_TEST_KEY_LEN,
-                            NULL, 13u, NULL, 3u, NULL, &untouched, 33u, NULL, t),
+            CheckCondition(!UAES_CCM_SimpleEncrypt(&aes, NULL, 13u, NULL, 3u, NULL,
+                                                   &untouched, 33u, &untouched, t),
+                           "UAES_CCM_SimpleEncrypt rejection");
+            CheckCondition(!UAES_CCM_SimpleDecrypt(&aes, NULL, 13u, NULL, 3u, NULL,
+                                                   &untouched, 33u, NULL, t),
                            "CCM invalid one-shot length");
             CheckCondition(untouched == 0xA5u, "CCM invalid length no writes");
             continue;
         }
         (void)memset(tag, 0xA5, sizeof(tag));
-        UAES_CCM_SimpleEncrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u,
-                              aad, sizeof(aad), plain, cipher, sizeof(plain),
-                              &tag[1u], t);
+        CheckCondition(UAES_CCM_SimpleEncrypt(&aes, nonce, 13u, aad, sizeof(aad),
+                                              plain, cipher, sizeof(plain),
+                                              &tag[1u], t),
+                       "UAES_CCM_SimpleEncrypt");
         CheckCondition((tag[0u] == 0xA5u) && (tag[len + 1u] == 0xA5u),
                        "CCM tag output bounds");
-        UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u,
-                      sizeof(aad), sizeof(plain), t);
+        CheckCondition(UAES_CCM_Init(&ctx, &aes, nonce, 13u, sizeof(aad),
+                                     sizeof(plain), t),
+                       "UAES_CCM_Init");
         UAES_CCM_AddAad(&ctx, aad, sizeof(aad));
         UAES_CCM_Encrypt(&ctx, plain, &output[1u], sizeof(plain));
         CheckData(cipher, &output[1u], sizeof(cipher), "CCM streaming ciphertext");
         UAES_CCM_Ctx_t saved;
         (void)memcpy(&saved, &ctx, sizeof(ctx));
         CheckCondition(UAES_CCM_VerifyTag(&ctx, &tag[1u], t), "CCM legal tag");
-        CheckCondition(UAES_CCM_VerifyTag(&ctx, &tag[1u], t), "CCM repeated verify");
+        CheckCondition(UAES_CCM_VerifyTag(&ctx, &tag[1u], t),
+                       "CCM repeated verify");
         for (size_t pos = 1u; pos <= len; ++pos) {
             tag[pos] ^= 1u;
             CheckCondition(!UAES_CCM_VerifyTag(&ctx, &tag[1u], t),
                            "CCM every tag byte authenticated");
             (void)memset(output, 0xA5, sizeof(output));
-            CheckCondition(!UAES_CCM_SimpleDecrypt(AUTH_TEST_KEY,
-                           AUTH_TEST_KEY_LEN, nonce, 13u, aad, sizeof(aad),
-                           cipher, &output[1u], sizeof(cipher), &tag[1u], t),
+            CheckCondition(!UAES_CCM_SimpleDecrypt(&aes, nonce, 13u, aad,
+                                                   sizeof(aad), cipher,
+                                                   &output[1u], sizeof(cipher),
+                                                   &tag[1u], t),
                            "CCM tampered one-shot tag");
             CheckData(zeros, &output[1u], sizeof(zeros), "CCM failure clears output");
             CheckCondition((output[0u] == 0xA5u) && (output[34u] == 0xA5u),
@@ -1803,38 +1828,44 @@ static void TestCcmTagBoundaries(void)
         }
         CheckData((const uint8_t *)&saved, (const uint8_t *)&ctx, sizeof(ctx),
                   "CCM verification preserves context");
-        CheckCondition(UAES_CCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       nonce, 13u, aad, sizeof(aad), cipher, output,
-                       sizeof(cipher), &tag[1u], t), "CCM correct one-shot tag");
+        CheckCondition(UAES_CCM_SimpleDecrypt(&aes, nonce, 13u, aad, sizeof(aad),
+                                              cipher, output, sizeof(cipher),
+                                              &tag[1u], t),
+                       "CCM correct one-shot tag");
         CheckData(plain, output, sizeof(plain), "CCM correct plaintext");
         cipher[0u] ^= 1u;
-        CheckCondition(!UAES_CCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       nonce, 13u, aad, sizeof(aad), cipher, output,
-                       sizeof(cipher), &tag[1u], t), "CCM tampered ciphertext");
+        CheckCondition(!UAES_CCM_SimpleDecrypt(&aes, nonce, 13u, aad, sizeof(aad),
+                                               cipher, output, sizeof(cipher),
+                                               &tag[1u], t),
+                       "CCM tampered ciphertext");
         CheckData(zeros, output, sizeof(zeros), "CCM bad ciphertext clears");
         cipher[0u] ^= 1u;
         uint8_t bad_aad[3u] = { 0u, 2u, 3u };
-        CheckCondition(!UAES_CCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       nonce, 13u, bad_aad, sizeof(bad_aad), cipher, output,
-                       sizeof(cipher), &tag[1u], t), "CCM tampered AAD");
+        CheckCondition(!UAES_CCM_SimpleDecrypt(&aes, nonce, 13u, bad_aad,
+                                               sizeof(bad_aad), cipher, output,
+                                               sizeof(cipher), &tag[1u], t),
+                       "CCM tampered AAD");
         CheckData(zeros, output, sizeof(zeros), "CCM bad AAD clears");
         (void)memcpy(output, cipher, sizeof(cipher));
         tag[len] ^= 1u;
-        CheckCondition(!UAES_CCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       nonce, 13u, aad, sizeof(aad), output, output,
-                       sizeof(cipher), &tag[1u], t), "CCM in-place failure");
+        CheckCondition(!UAES_CCM_SimpleDecrypt(&aes, nonce, 13u, aad, sizeof(aad),
+                                               output, output, sizeof(cipher),
+                                               &tag[1u], t),
+                       "CCM in-place failure");
         CheckData(zeros, output, sizeof(zeros), "CCM in-place failure clears");
-        UAES_CCM_SimpleEncrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u,
-                              NULL, 0u, NULL, NULL, 0u, &tag[1u], t);
-        CheckCondition(UAES_CCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       nonce, 13u, NULL, 0u, NULL, NULL, 0u, &tag[1u], t),
+        CheckCondition(UAES_CCM_SimpleEncrypt(&aes, nonce, 13u, NULL, 0u, NULL,
+                                              NULL, 0u, &tag[1u], t),
+                       "UAES_CCM_SimpleEncrypt");
+        CheckCondition(UAES_CCM_SimpleDecrypt(&aes, nonce, 13u, NULL, 0u, NULL,
+                                              NULL, 0u, &tag[1u], t),
                        "CCM empty message valid tag");
         tag[1u] ^= 1u;
-        CheckCondition(!UAES_CCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       nonce, 13u, NULL, 0u, NULL, NULL, 0u, &tag[1u], t),
+        CheckCondition(!UAES_CCM_SimpleDecrypt(&aes, nonce, 13u, NULL, 0u, NULL,
+                                               NULL, 0u, &tag[1u], t),
                        "CCM empty message tampered tag");
     }
-    UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u, 0u, 0u, 16u);
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, nonce, 13u, 0u, 0u, 16u),
+                   "UAES_CCM_Init");
     for (size_t len = 0u; len <= UINT8_MAX; ++len) {
         if (len != 16u) {
             uint8_t untouched = 0xA5u;
@@ -1848,23 +1879,28 @@ static void TestCcmTagBoundaries(void)
     for (size_t len = 0u; len <= UINT8_MAX; ++len) {
         if ((len < 7u) || (len > 13u)) {
             uint8_t untouched = 0xA5u;
-            UAES_CCM_Init(&ctx, NULL, AUTH_TEST_KEY_LEN, NULL, (uint8_t)len,
-                          3u, 33u, 16u);
+            CheckCondition(!UAES_CCM_Init(&ctx, &aes, NULL, (uint8_t)len, 3u, 33u,
+                                          16u),
+                           "UAES_CCM_Init rejection");
             UAES_CCM_AddAad(&ctx, NULL, 3u);
             UAES_CCM_Encrypt(&ctx, NULL, &untouched, 33u);
             UAES_CCM_Decrypt(&ctx, NULL, &untouched, 33u);
             UAES_CCM_GenerateTag(&ctx, &untouched, 16u);
             CheckCondition(!UAES_CCM_VerifyTag(&ctx, NULL, 16u),
                            "CCM rejected nonce cannot authenticate");
-            CheckCondition(!UAES_CCM_SimpleDecrypt(NULL, AUTH_TEST_KEY_LEN,
-                           NULL, (uint8_t)len, NULL, 3u, NULL, &untouched,
-                           33u, NULL, 16u), "CCM invalid one-shot nonce");
-            UAES_CCM_SimpleEncrypt(NULL, AUTH_TEST_KEY_LEN, NULL, (uint8_t)len,
-                                  NULL, 3u, NULL, &untouched, 33u, &untouched, 16u);
+            CheckCondition(!UAES_CCM_SimpleDecrypt(&aes, NULL, (uint8_t)len, NULL,
+                                                   3u, NULL, &untouched, 33u, NULL,
+                                                   16u),
+                           "CCM invalid one-shot nonce");
+            CheckCondition(!UAES_CCM_SimpleEncrypt(&aes, NULL, (uint8_t)len, NULL,
+                                                   3u, NULL, &untouched, 33u,
+                                                   &untouched, 16u),
+                           "UAES_CCM_SimpleEncrypt rejection");
             CheckCondition(untouched == 0xA5u, "CCM invalid nonce no writes");
         }
     }
-    UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u, 0u, 0u, 16u);
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, nonce, 13u, 0u, 0u, 16u),
+                   "UAES_CCM_Init");
     UAES_CCM_GenerateTag(&ctx, tag, 16u);
     CheckCondition(UAES_CCM_VerifyTag(&ctx, tag, 16u), "CCM context recovery");
     // RFC 3610 section 2.2. Init encodes the AAD length without reading the AAD.
@@ -1884,7 +1920,8 @@ static void TestCcmTagBoundaries(void)
           { 0xFFu, 0xFFu, 0u, 0u, 0u, 1u, 0u, 0u, 0u, 0u } },
 #endif
     };
-    UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u, 1u, 0u, 16u);
+    CheckCondition(UAES_CCM_Init(&ctx, &aes, nonce, 13u, 1u, 0u, 16u),
+                   "UAES_CCM_Init");
     uint8_t base[16u];
     (void)memcpy(base, ctx.cbc_buf, sizeof(base));
     base[1u] ^= 1u; // Undo the two-byte encoding of aad_len == 1.
@@ -1894,8 +1931,8 @@ static void TestCcmTagBoundaries(void)
         for (size_t j = 0u; j < cases[i].prefix_len; ++j) {
             expected[j] ^= cases[i].prefix[j];
         }
-        UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u,
-                      cases[i].len, 0u, 16u);
+        CheckCondition(UAES_CCM_Init(&ctx, &aes, nonce, 13u, cases[i].len, 0u, 16u),
+                       "UAES_CCM_Init");
         CheckData(expected, ctx.cbc_buf, sizeof(expected), "CCM AAD length prefix");
         CheckCondition(ctx.aad_byte_pos == cases[i].prefix_len, "CCM AAD prefix position");
     }
@@ -1905,14 +1942,27 @@ static void TestCcmTagBoundaries(void)
 #if UAES_ENABLE_GCM
 static void TestGcmEmptyIv(void)
 {
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN), "AEAD key");
     const uint8_t iv[12u] = { 0u };
     uint8_t original[16u];
     uint8_t tag[16u];
     uint8_t output = 0xA5u;
     UAES_GCM_Ctx_t ctx;
-    UAES_GCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, iv, sizeof(iv));
+    CheckCondition(UAES_GCM_Init(&ctx, &aes, iv, sizeof(iv)), "UAES_GCM_Init");
     UAES_GCM_GenerateTag(&ctx, original, sizeof(original));
-    UAES_GCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, NULL, 0u);
+    CheckCondition(UAES_GCM_Init(&ctx, &aes, iv, 8u), "GCM restart with hashed IV");
+    UAES_GCM_AddAad(&ctx, iv, sizeof(iv));
+    UAES_GCM_Encrypt(&ctx, iv, tag, sizeof(iv));
+    CheckCondition(UAES_GCM_Init(&ctx, &aes, iv, sizeof(iv)),
+                   "GCM restart with 96-bit IV");
+    CheckCondition(UAES_GCM_VerifyTag(&ctx, original, sizeof(original)),
+                   "GCM restart resets message state");
+    CheckCondition(!UAES_GCM_Init(&ctx, &aes, NULL, 0u),
+                   "GCM Init rejects empty IV");
+    CheckCondition(UAES_GCM_Init(&ctx, &aes, iv, sizeof(iv)),
+                   "GCM failed Init preserves shared key");
+    CheckCondition(!UAES_GCM_Init(&ctx, &aes, NULL, 0u), "UAES_GCM_Init rejection");
     CheckCondition(!UAES_GCM_VerifyTag(&ctx, original, sizeof(original)),
                    "GCM empty IV invalidates previous state");
     (void)memset(tag, 0xA5, sizeof(tag));
@@ -1920,22 +1970,25 @@ static void TestGcmEmptyIv(void)
     UAES_GCM_Encrypt(&ctx, NULL, &output, 1u);
     UAES_GCM_Decrypt(&ctx, NULL, &output, 1u);
     UAES_GCM_GenerateTag(&ctx, tag, sizeof(tag));
-    UAES_GCM_SimpleEncrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, NULL, 0u,
-                           NULL, 1u, NULL, &output, 1u, tag, sizeof(tag));
-    CheckCondition(!UAES_GCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       NULL, 0u, NULL, 1u, NULL, &output, 1u, NULL, sizeof(tag)),
+    CheckCondition(!UAES_GCM_SimpleEncrypt(&aes, NULL, 0u, NULL, 1u, NULL, &output,
+                                           1u, tag, sizeof(tag)),
+                   "UAES_GCM_SimpleEncrypt rejection");
+    CheckCondition(!UAES_GCM_SimpleDecrypt(&aes, NULL, 0u, NULL, 1u, NULL, &output,
+                                           1u, NULL, sizeof(tag)),
                    "GCM empty IV rejects decryption");
     CheckCondition(output == 0xA5u, "GCM empty IV leaves output unchanged");
     for (size_t i = 0u; i < sizeof(tag); ++i) {
         CheckCondition(tag[i] == 0xA5u, "GCM empty IV leaves tag unchanged");
     }
-    UAES_GCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, iv, sizeof(iv));
+    CheckCondition(UAES_GCM_Init(&ctx, &aes, iv, sizeof(iv)), "UAES_GCM_Init");
     CheckCondition(UAES_GCM_VerifyTag(&ctx, original, sizeof(original)),
                    "GCM valid Init restores context");
 }
 
 static void TestGcmTagBoundaries(void)
 {
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN), "AEAD key");
     const uint8_t iv[12u] = { 0u };
     const uint8_t aad[3u] = { 1u, 2u, 3u };
     const uint8_t plain[33u] = { 4u, 5u, 6u };
@@ -1944,7 +1997,7 @@ static void TestGcmTagBoundaries(void)
     uint8_t output[35u];
     uint8_t tag[18u];
     UAES_GCM_Ctx_t ctx;
-    UAES_GCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, iv, sizeof(iv));
+    CheckCondition(UAES_GCM_Init(&ctx, &aes, iv, sizeof(iv)), "UAES_GCM_Init");
     UAES_GCM_AddAad(&ctx, aad, sizeof(aad));
     UAES_GCM_Encrypt(&ctx, plain, cipher, sizeof(plain));
     UAES_GCM_Ctx_t saved;
@@ -1958,10 +2011,12 @@ static void TestGcmTagBoundaries(void)
             UAES_GCM_GenerateTag(&ctx, &untouched, len);
             CheckCondition(!UAES_GCM_VerifyTag(&ctx, NULL, len),
                            "GCM invalid length no reads");
-            UAES_GCM_SimpleEncrypt(NULL, AUTH_TEST_KEY_LEN, NULL, 12u,
-                                  NULL, 3u, NULL, &untouched, 33u, &untouched, len);
-            CheckCondition(!UAES_GCM_SimpleDecrypt(NULL, AUTH_TEST_KEY_LEN,
-                           NULL, 12u, NULL, 3u, NULL, &untouched, 33u, NULL, len),
+            CheckCondition(!UAES_GCM_SimpleEncrypt(&aes, NULL, 12u, NULL, 3u, NULL,
+                                                   &untouched, 33u, &untouched,
+                                                   len),
+                           "UAES_GCM_SimpleEncrypt rejection");
+            CheckCondition(!UAES_GCM_SimpleDecrypt(&aes, NULL, 12u, NULL, 3u, NULL,
+                                                   &untouched, 33u, NULL, len),
                            "GCM invalid one-shot length");
             CheckCondition(untouched == 0xA5u, "GCM invalid length no writes");
             continue;
@@ -1971,50 +2026,57 @@ static void TestGcmTagBoundaries(void)
         CheckCondition((tag[0u] == 0xA5u) && (tag[len + 1u] == 0xA5u),
                        "GCM tag output bounds");
         CheckCondition(UAES_GCM_VerifyTag(&ctx, &tag[1u], len), "GCM legal tag");
-        CheckCondition(UAES_GCM_VerifyTag(&ctx, &tag[1u], len), "GCM repeated verify");
+        CheckCondition(UAES_GCM_VerifyTag(&ctx, &tag[1u], len),
+                       "GCM repeated verify");
         for (size_t pos = 1u; pos <= len; ++pos) {
             tag[pos] ^= 1u;
             CheckCondition(!UAES_GCM_VerifyTag(&ctx, &tag[1u], len),
                            "GCM every tag byte authenticated");
             (void)memset(output, 0xA5, sizeof(output));
-            CheckCondition(!UAES_GCM_SimpleDecrypt(AUTH_TEST_KEY,
-                           AUTH_TEST_KEY_LEN, iv, sizeof(iv), aad, sizeof(aad),
-                           cipher, &output[1u], sizeof(cipher), &tag[1u], len),
+            CheckCondition(!UAES_GCM_SimpleDecrypt(&aes, iv, sizeof(iv), aad,
+                                                   sizeof(aad), cipher,
+                                                   &output[1u], sizeof(cipher),
+                                                   &tag[1u], len),
                            "GCM tampered one-shot tag");
             CheckData(zeros, &output[1u], sizeof(zeros), "GCM failure clears output");
             CheckCondition((output[0u] == 0xA5u) && (output[34u] == 0xA5u),
                            "GCM clearing bounds");
             tag[pos] ^= 1u;
         }
-        CheckCondition(UAES_GCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       iv, sizeof(iv), aad, sizeof(aad), cipher, output,
-                       sizeof(cipher), &tag[1u], len), "GCM correct one-shot tag");
+        CheckCondition(UAES_GCM_SimpleDecrypt(&aes, iv, sizeof(iv), aad,
+                                              sizeof(aad), cipher, output,
+                                              sizeof(cipher), &tag[1u], len),
+                       "GCM correct one-shot tag");
         CheckData(plain, output, sizeof(plain), "GCM correct plaintext");
         cipher[0u] ^= 1u;
-        CheckCondition(!UAES_GCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       iv, sizeof(iv), aad, sizeof(aad), cipher, output,
-                       sizeof(cipher), &tag[1u], len), "GCM tampered ciphertext");
+        CheckCondition(!UAES_GCM_SimpleDecrypt(&aes, iv, sizeof(iv), aad,
+                                               sizeof(aad), cipher, output,
+                                               sizeof(cipher), &tag[1u], len),
+                       "GCM tampered ciphertext");
         CheckData(zeros, output, sizeof(zeros), "GCM bad ciphertext clears");
         cipher[0u] ^= 1u;
         uint8_t bad_aad[3u] = { 0u, 2u, 3u };
-        CheckCondition(!UAES_GCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       iv, sizeof(iv), bad_aad, sizeof(bad_aad), cipher, output,
-                       sizeof(cipher), &tag[1u], len), "GCM tampered AAD");
+        CheckCondition(!UAES_GCM_SimpleDecrypt(&aes, iv, sizeof(iv), bad_aad,
+                                               sizeof(bad_aad), cipher, output,
+                                               sizeof(cipher), &tag[1u], len),
+                       "GCM tampered AAD");
         CheckData(zeros, output, sizeof(zeros), "GCM bad AAD clears");
         (void)memcpy(output, cipher, sizeof(cipher));
         tag[len] ^= 1u;
-        CheckCondition(!UAES_GCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       iv, sizeof(iv), aad, sizeof(aad), output, output,
-                       sizeof(cipher), &tag[1u], len), "GCM in-place failure");
+        CheckCondition(!UAES_GCM_SimpleDecrypt(&aes, iv, sizeof(iv), aad,
+                                               sizeof(aad), output, output,
+                                               sizeof(cipher), &tag[1u], len),
+                       "GCM in-place failure");
         CheckData(zeros, output, sizeof(zeros), "GCM in-place failure clears");
-        UAES_GCM_SimpleEncrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, iv, sizeof(iv),
-                              NULL, 0u, NULL, NULL, 0u, &tag[1u], len);
-        CheckCondition(UAES_GCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       iv, sizeof(iv), NULL, 0u, NULL, NULL, 0u, &tag[1u], len),
+        CheckCondition(UAES_GCM_SimpleEncrypt(&aes, iv, sizeof(iv), NULL, 0u, NULL,
+                                              NULL, 0u, &tag[1u], len),
+                       "UAES_GCM_SimpleEncrypt");
+        CheckCondition(UAES_GCM_SimpleDecrypt(&aes, iv, sizeof(iv), NULL, 0u, NULL,
+                                              NULL, 0u, &tag[1u], len),
                        "GCM empty message valid tag");
         tag[1u] ^= 1u;
-        CheckCondition(!UAES_GCM_SimpleDecrypt(AUTH_TEST_KEY, AUTH_TEST_KEY_LEN,
-                       iv, sizeof(iv), NULL, 0u, NULL, NULL, 0u, &tag[1u], len),
+        CheckCondition(!UAES_GCM_SimpleDecrypt(&aes, iv, sizeof(iv), NULL, 0u,
+                                               NULL, NULL, 0u, &tag[1u], len),
                        "GCM empty message tampered tag");
     }
     CheckData((const uint8_t *)&saved, (const uint8_t *)&ctx, sizeof(ctx),
@@ -2027,7 +2089,7 @@ static void TestGcmTagBoundaries(void)
         0x4Cu, 0x40u, 0x42u, 0x22u, 0x3Eu, 0xDEu, 0xE5u, 0x62u,
         0x04u, 0x6Du, 0x37u, 0x05u, 0x8Fu, 0x3Cu, 0x67u, 0x46u
     };
-    UAES_GCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, iv, sizeof(iv));
+    CheckCondition(UAES_GCM_Init(&ctx, &aes, iv, sizeof(iv)), "UAES_GCM_Init");
     ctx.aad_len = (size_t)UINT32_MAX;
     UAES_GCM_GenerateTag(&ctx, tag, 16u);
     CheckData(expected_tag, tag, sizeof(expected_tag), "GCM wide AAD bit length");
@@ -2035,11 +2097,120 @@ static void TestGcmTagBoundaries(void)
 }
 #endif
 
+static void TestKeyLifetime(void)
+{
+    static const uint8_t raw[UAES_MAX_KEY_SIZE / 8u] = { 0xA5u };
+    static const uint8_t zero[sizeof(UAES_AES_Ctx_t)] = { 0u };
+    UAES_AES_Ctx_t aes;
+    CheckCondition(InitTestKey(&aes, raw, sizeof(raw)), "load key");
+    UAES_KeyClear(&aes);
+    CheckData(zero, (const uint8_t *)&aes, sizeof(aes), "clear prepared key");
+
+    uint8_t out[16u];
+    (void)memcpy(out, raw, sizeof(out));
+#if UAES_ENABLE_ECB
+    CheckCondition(!UAES_ECB_Encrypt(&aes, NULL, out, 16u), "ECB cleared key");
+    CheckCondition(!UAES_ECB_Decrypt(NULL, NULL, out, 16u), "ECB missing key");
+#endif
+#if UAES_ENABLE_CBC
+    UAES_CBC_Ctx_t cbc;
+    CheckCondition(!UAES_CBC_Init(&cbc, &aes, NULL), "CBC cleared key");
+    UAES_CBC_Encrypt(&cbc, NULL, out, 16u);
+    UAES_CBC_Decrypt(&cbc, NULL, out, 16u);
+    CheckCondition(!UAES_CBC_SimpleEncrypt(NULL, NULL, NULL, out, 16u),
+                   "CBC missing key");
+#endif
+#if UAES_ENABLE_CFB
+    UAES_CFB_Ctx_t cfb;
+    CheckCondition(!UAES_CFB_Init(&cfb, &aes, 128u, NULL), "CFB cleared key");
+    UAES_CFB_Encrypt(&cfb, NULL, out, 16u);
+    UAES_CFB_Decrypt(&cfb, NULL, out, 16u);
+    CheckCondition(!UAES_CFB_SimpleEncrypt(NULL, 128u, NULL, NULL, out, 16u),
+                   "CFB missing key");
+#endif
+#if UAES_ENABLE_CFB1
+    UAES_CFB1_Ctx_t cfb1;
+    CheckCondition(!UAES_CFB1_Init(&cfb1, &aes, NULL), "CFB1 cleared key");
+    UAES_CFB1_Encrypt(&cfb1, NULL, out, 128u);
+    UAES_CFB1_Decrypt(&cfb1, NULL, out, 128u);
+    CheckCondition(!UAES_CFB1_SimpleEncrypt(NULL, NULL, NULL, out, 128u),
+                   "CFB1 missing key");
+#endif
+#if UAES_ENABLE_OFB
+    UAES_OFB_Ctx_t ofb;
+    CheckCondition(!UAES_OFB_Init(&ofb, &aes, NULL), "OFB cleared key");
+    UAES_OFB_Encrypt(&ofb, NULL, out, 16u);
+    UAES_OFB_Decrypt(&ofb, NULL, out, 16u);
+    CheckCondition(!UAES_OFB_SimpleEncrypt(NULL, NULL, NULL, out, 16u),
+                   "OFB missing key");
+#endif
+#if UAES_ENABLE_CTR
+    UAES_CTR_Ctx_t ctr;
+    CheckCondition(!UAES_CTR_Init(&ctr, &aes, NULL, 12u), "CTR cleared key");
+    UAES_CTR_Encrypt(&ctr, NULL, out, 16u);
+    UAES_CTR_Decrypt(&ctr, NULL, out, 16u);
+    CheckCondition(!UAES_CTR_SimpleEncrypt(NULL, NULL, 12u, NULL, out, 16u),
+                   "CTR missing key");
+#endif
+#if UAES_ENABLE_CCM
+    UAES_CCM_Ctx_t ccm;
+    CheckCondition(!UAES_CCM_Init(&ccm, &aes, NULL, 12u, 0u, 16u, 16u),
+                   "CCM cleared key");
+    UAES_CCM_Encrypt(&ccm, NULL, out, 16u);
+    UAES_CCM_Decrypt(&ccm, NULL, out, 16u);
+    UAES_CCM_AddAad(&ccm, NULL, 1u);
+    UAES_CCM_GenerateTag(&ccm, out, 16u);
+    CheckCondition(!UAES_CCM_VerifyTag(&ccm, NULL, 16u), "CCM rejected key");
+    CheckCondition(!UAES_CCM_SimpleDecrypt(&aes, NULL, 12u, NULL, 0u, NULL, out,
+                                           16u, NULL, 16u),
+                   "CCM one-shot rejected key");
+#endif
+#if UAES_ENABLE_GCM
+    UAES_GCM_Ctx_t gcm;
+    CheckCondition(!UAES_GCM_Init(&gcm, &aes, NULL, 12u), "GCM cleared key");
+    UAES_GCM_Encrypt(&gcm, NULL, out, 16u);
+    UAES_GCM_Decrypt(&gcm, NULL, out, 16u);
+    UAES_GCM_AddAad(&gcm, NULL, 1u);
+    UAES_GCM_GenerateTag(&gcm, out, 16u);
+    CheckCondition(!UAES_GCM_VerifyTag(&gcm, NULL, 16u), "GCM rejected key");
+    CheckCondition(!UAES_GCM_SimpleDecrypt(&aes, NULL, 12u, NULL, 0u, NULL, out,
+                                           16u, NULL, 16u),
+                   "GCM one-shot rejected key");
+#endif
+    CheckData(raw, out, sizeof(out), "rejected key preserves output");
+    CheckCondition(InitTestKey(&aes, raw, sizeof(raw)), "reload key");
+#if UAES_ENABLE_ECB
+    CheckCondition(UAES_ECB_Encrypt(&aes, raw, out, 16u), "ECB reloaded key");
+#endif
+#if UAES_ENABLE_CFB
+    CheckCondition(!UAES_CFB_Init(&cfb, &aes, 0u, NULL), "CFB zero segment");
+    CheckCondition(!UAES_CFB_Init(&cfb, &aes, 7u, NULL), "CFB invalid segment");
+    CheckCondition(!UAES_CFB_Init(&cfb, &aes, 136u, NULL), "CFB oversized segment");
+#endif
+#if UAES_ENABLE_CTR
+    CheckCondition(UAES_CTR_Init(&ctr, &aes, raw, 15u), "CTR longest nonce");
+    CheckCondition(!UAES_CTR_Init(&ctr, &aes, NULL, 16u), "CTR oversized nonce");
+#endif
+#if UAES_ENABLE_GCM
+    // A failed sibling must neither clear the key nor disturb a live message.
+    UAES_GCM_Ctx_t other;
+    uint8_t tag[16u];
+    CheckCondition(UAES_GCM_Init(&gcm, &aes, raw, 12u), "GCM shared key");
+    CheckCondition(UAES_GCM_Init(&other, &aes, raw, 8u), "GCM second IV");
+    UAES_GCM_GenerateTag(&gcm, tag, sizeof(tag));
+    CheckCondition(!UAES_GCM_Init(&other, NULL, raw, 12u), "GCM detach");
+    CheckCondition(!UAES_GCM_VerifyTag(&other, NULL, 16u), "GCM stale state");
+    CheckCondition(UAES_GCM_VerifyTag(&gcm, tag, sizeof(tag)), "GCM sibling");
+#endif
+    UAES_KeyClear(&aes);
+}
+
 void UAES_TestSimple(size_t *p_pass_num, size_t *p_fail_num)
 {
     s_fail_num = 0u;
     s_pass_num = 0u;
     UAES_TP_Init();
+    TestKeyLifetime();
 #if UAES_ENABLE_ECB
     TestECB();
 #endif

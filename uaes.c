@@ -68,9 +68,8 @@ static void Cipher(const UAES_AES_Ctx_t *ctx,
 static void SubBytes(State_t state);
 static void ShiftRows(State_t state);
 static void MixColumns(State_t state);
-static void InitAesCtx(UAES_AES_Ctx_t *ctx, const uint8_t *key, size_t key_len);
 #if UAES_KEY_CONFIG
-static void ExpandRoundKey(UAES_AES_Ctx_t *ctx);
+static void ExpandRoundKey(UAES_AES_Ctx_t *ctx, uint8_t key_words);
 static void AddRoundKey(const UAES_AES_Ctx_t *ctx,
                         uint8_t round,
                         State_t state);
@@ -107,10 +106,9 @@ static void SubBytes(State_t state);
 static uint32_t SubWord(uint32_t x);
 static void ShiftRows(State_t state);
 static void MixColumns(State_t state);
-static void InitAesCtx(UAES_AES_Ctx_t *ctx, const uint8_t *key, size_t key_len);
 
 #if UAES_KEY_CONFIG
-static void ExpandRoundKey(UAES_AES_Ctx_t *ctx);
+static void ExpandRoundKey(UAES_AES_Ctx_t *ctx, uint8_t key_words);
 static void AddRoundKey(const UAES_AES_Ctx_t *ctx,
                         uint8_t round,
                         State_t state);
@@ -249,64 +247,117 @@ static void GCM_Xcrypt(UAES_GCM_Ctx_t *ctx,
                        bool encrypt);
 #endif
 
+static void LoadKey(UAES_AES_Ctx_t *ctx, const uint8_t *key, size_t key_len)
+{
+#if UAES_SBOX_CONFIG == 1
+    EnsureSboxInitialized();
+#endif
+    ctx->keysize_word = (uint8_t)(key_len / 4u);
+#if UAES_32BIT_CONFIG == 0
+    (void)memcpy(ctx->key, key, ctx->keysize_word * 4u);
+#else
+    for (uint8_t i = 0u; i < ctx->keysize_word; ++i) {
+        ctx->key[i] = 0u;
+        for (uint8_t j = 0u; j < 4u; ++j) {
+            uint32_t shift = (uint32_t)j * 8u;
+            ctx->key[i] |= ((uint32_t)key[(i * 4u) + j]) << shift;
+        }
+    }
+#endif
+#if UAES_KEY_CONFIG
+    // Passing the word count explicitly lets single-size builds fold the
+    // remainder operation in the key schedule without a division helper.
+    ExpandRoundKey(ctx, ctx->keysize_word);
+#endif
+}
+
+#if UAES_ENABLE_128
+void UAES_KeyInit128(UAES_AES_Ctx_t *ctx, const UAES_Key128_t *key)
+{
+    LoadKey(ctx, key->bytes, sizeof(key->bytes));
+}
+#endif
+
+#if UAES_ENABLE_192
+void UAES_KeyInit192(UAES_AES_Ctx_t *ctx, const UAES_Key192_t *key)
+{
+    LoadKey(ctx, key->bytes, sizeof(key->bytes));
+}
+#endif
+
+#if UAES_ENABLE_256
+void UAES_KeyInit256(UAES_AES_Ctx_t *ctx, const UAES_Key256_t *key)
+{
+    LoadKey(ctx, key->bytes, sizeof(key->bytes));
+}
+#endif
+
+void UAES_KeyClear(UAES_AES_Ctx_t *ctx)
+{
+    // Volatile stores keep the wipe observable even at the end of the lifetime.
+    volatile unsigned char *bytes = (volatile unsigned char *)ctx;
+    for (size_t i = 0u; i < sizeof(*ctx); ++i) {
+        bytes[i] = 0u;
+    }
+}
+
+static bool IsKeyValid(const UAES_AES_Ctx_t *key)
+{
+    return (key != NULL)
+           && (((key->keysize_word == 4u) && (UAES_ENABLE_128 != 0))
+               || ((key->keysize_word == 6u) && (UAES_ENABLE_192 != 0))
+               || ((key->keysize_word == 8u) && (UAES_ENABLE_256 != 0)));
+}
+
 #if UAES_ENABLE_ECB
-void UAES_ECB_Init(UAES_ECB_Ctx_t *ctx, const uint8_t *key, size_t key_len)
-{
-    InitAesCtx(&ctx->aes_ctx, key, key_len);
-}
 
-void UAES_ECB_Encrypt(const UAES_ECB_Ctx_t *ctx,
+bool UAES_ECB_Encrypt(const UAES_AES_Ctx_t *ctx,
                       const uint8_t *input,
                       uint8_t *output,
                       size_t len)
 {
-    for (size_t i = 0u; i < len; i += 16u) {
-        Cipher(&ctx->aes_ctx, &input[i], &output[i]);
+    if (!IsKeyValid(ctx)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
     }
+    for (size_t i = 0u; i < len; i += 16u) {
+        Cipher(ctx, &input[i], &output[i]);
+    }
+    return true;
 }
 
-void UAES_ECB_SimpleEncrypt(const uint8_t *key,
-                            size_t key_len,
-                            const uint8_t *input,
-                            uint8_t *output,
-                            size_t data_len)
-{
-    UAES_ECB_Ctx_t ctx;
-    UAES_ECB_Init(&ctx, key, key_len);
-    UAES_ECB_Encrypt(&ctx, input, output, data_len);
-}
-
-void UAES_ECB_Decrypt(const UAES_ECB_Ctx_t *ctx,
+bool UAES_ECB_Decrypt(const UAES_AES_Ctx_t *ctx,
                       const uint8_t *input,
                       uint8_t *output,
                       size_t len)
 {
-    for (size_t i = 0u; i < len; i += 16u) {
-        InvCipher(&ctx->aes_ctx, &input[i], &output[i]);
+    if (!IsKeyValid(ctx)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
     }
-}
-
-void UAES_ECB_SimpleDecrypt(const uint8_t *key,
-                            size_t key_len,
-                            const uint8_t *input,
-                            uint8_t *output,
-                            size_t data_len)
-{
-    UAES_ECB_Ctx_t ctx;
-    UAES_ECB_Init(&ctx, key, key_len);
-    UAES_ECB_Decrypt(&ctx, input, output, data_len);
+    for (size_t i = 0u; i < len; i += 16u) {
+        InvCipher(ctx, &input[i], &output[i]);
+    }
+    return true;
 }
 
 #endif // UAES_ENABLE_ECB
 
 #if UAES_ENABLE_CBC
-void UAES_CBC_Init(UAES_CBC_Ctx_t *ctx,
-                   const uint8_t *key,
-                   size_t key_len,
+
+bool UAES_CBC_Init(UAES_CBC_Ctx_t *ctx,
+                   const UAES_AES_Ctx_t *key,
                    const uint8_t *iv)
 {
-    InitAesCtx(&ctx->aes_ctx, key, key_len);
+    if (!IsKeyValid(key)) {
+        (void)memset(ctx, 0, sizeof(*ctx));
+        ctx->aes_ctx = NULL;
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
+    ctx->aes_ctx = key;
     (void)memcpy(ctx->iv, iv, sizeof(ctx->iv));
+    return true;
 }
 
 void UAES_CBC_Encrypt(UAES_CBC_Ctx_t *ctx,
@@ -314,10 +365,14 @@ void UAES_CBC_Encrypt(UAES_CBC_Ctx_t *ctx,
                       uint8_t *output,
                       size_t len)
 {
+    if (ctx->aes_ctx == NULL) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return;
+    }
     const uint8_t *iv = ctx->iv;
     for (size_t i = 0u; i < len; i += 16u) {
         XorBlocks(iv, &input[i], &output[i]);
-        Cipher(&ctx->aes_ctx, &output[i], &output[i]);
+        Cipher(ctx->aes_ctx, &output[i], &output[i]);
         iv = &output[i];
     }
     // An empty call leaves iv pointing at ctx->iv.
@@ -326,16 +381,19 @@ void UAES_CBC_Encrypt(UAES_CBC_Ctx_t *ctx,
     }
 }
 
-void UAES_CBC_SimpleEncrypt(const uint8_t *key,
-                            size_t key_len,
+bool UAES_CBC_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                             const uint8_t *iv,
                             const uint8_t *input,
                             uint8_t *output,
                             size_t data_len)
 {
     UAES_CBC_Ctx_t ctx;
-    UAES_CBC_Init(&ctx, key, key_len, iv);
+    if (!UAES_CBC_Init(&ctx, key, iv)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
     UAES_CBC_Encrypt(&ctx, input, output, data_len);
+    return true;
 }
 
 void UAES_CBC_Decrypt(UAES_CBC_Ctx_t *ctx,
@@ -343,49 +401,56 @@ void UAES_CBC_Decrypt(UAES_CBC_Ctx_t *ctx,
                       uint8_t *output,
                       size_t len)
 {
+    if (ctx->aes_ctx == NULL) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return;
+    }
     uint8_t next_iv[16u];
     for (size_t i = 0u; i < len; i += 16u) {
         (void)memcpy(next_iv, &input[i], 16u);
-        InvCipher(&ctx->aes_ctx, &input[i], &output[i]);
+        InvCipher(ctx->aes_ctx, &input[i], &output[i]);
         XorBlocks(ctx->iv, &output[i], &output[i]);
         (void)memcpy(ctx->iv, next_iv, 16u);
     }
 }
 
-void UAES_CBC_SimpleDecrypt(const uint8_t *key,
-                            size_t key_len,
+bool UAES_CBC_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                             const uint8_t *iv,
                             const uint8_t *input,
                             uint8_t *output,
                             size_t data_len)
 {
     UAES_CBC_Ctx_t ctx;
-    UAES_CBC_Init(&ctx, key, key_len, iv);
+    if (!UAES_CBC_Init(&ctx, key, iv)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
     UAES_CBC_Decrypt(&ctx, input, output, data_len);
+    return true;
 }
 
 #endif // UAES_ENABLE_CBC
 
 #if UAES_ENABLE_CFB
-void UAES_CFB_Init(UAES_CFB_Ctx_t *ctx,
+
+bool UAES_CFB_Init(UAES_CFB_Ctx_t *ctx,
+                   const UAES_AES_Ctx_t *key,
                    uint8_t segment_size,
-                   const uint8_t *key,
-                   size_t key_len,
                    const uint8_t *iv)
 {
-    InitAesCtx(&ctx->aes_ctx, key, key_len);
-    (void)memcpy(ctx->input_block, iv, sizeof(ctx->input_block));
-    Cipher(&ctx->aes_ctx, ctx->input_block, ctx->cipher_block);
-    ctx->byte_pos = 0u;
-    // Limit the segment size to avoid unexpected behavior.
-    ctx->segment_bytes = segment_size / 8u;
-    if (ctx->segment_bytes < 1u) {
-        ctx->segment_bytes = 1u;
-    } else if (ctx->segment_bytes > 16u) {
-        ctx->segment_bytes = 16u;
-    } else {
-        // Do nothing.
+    if (!IsKeyValid(key) || (segment_size == 0u) || (segment_size > 128u)
+        || ((segment_size % 8u) != 0u)) {
+        (void)memset(ctx, 0, sizeof(*ctx));
+        ctx->aes_ctx = NULL;
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
     }
+    ctx->aes_ctx = key;
+    (void)memcpy(ctx->input_block, iv, sizeof(ctx->input_block));
+    Cipher(ctx->aes_ctx, ctx->input_block, ctx->cipher_block);
+    ctx->byte_pos = 0u;
+    ctx->segment_bytes = segment_size / 8u;
+    return true;
 }
 
 void UAES_CFB_Encrypt(UAES_CFB_Ctx_t *ctx,
@@ -396,17 +461,20 @@ void UAES_CFB_Encrypt(UAES_CFB_Ctx_t *ctx,
     CFB_Xcrypt(ctx, input, output, len, 1);
 }
 
-void UAES_CFB_SimpleEncrypt(uint8_t segment_size,
-                            const uint8_t *key,
-                            size_t key_len,
+bool UAES_CFB_SimpleEncrypt(const UAES_AES_Ctx_t *key,
+                            uint8_t segment_size,
                             const uint8_t *iv,
                             const uint8_t *input,
                             uint8_t *output,
                             size_t data_len)
 {
     UAES_CFB_Ctx_t ctx;
-    UAES_CFB_Init(&ctx, segment_size, key, key_len, iv);
+    if (!UAES_CFB_Init(&ctx, key, segment_size, iv)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
     UAES_CFB_Encrypt(&ctx, input, output, data_len);
+    return true;
 }
 
 void UAES_CFB_Decrypt(UAES_CFB_Ctx_t *ctx,
@@ -417,17 +485,20 @@ void UAES_CFB_Decrypt(UAES_CFB_Ctx_t *ctx,
     CFB_Xcrypt(ctx, input, output, len, 0);
 }
 
-void UAES_CFB_SimpleDecrypt(uint8_t segment_size,
-                            const uint8_t *key,
-                            size_t key_len,
+bool UAES_CFB_SimpleDecrypt(const UAES_AES_Ctx_t *key,
+                            uint8_t segment_size,
                             const uint8_t *iv,
                             const uint8_t *input,
                             uint8_t *output,
                             size_t data_len)
 {
     UAES_CFB_Ctx_t ctx;
-    UAES_CFB_Init(&ctx, segment_size, key, key_len, iv);
+    if (!UAES_CFB_Init(&ctx, key, segment_size, iv)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
     UAES_CFB_Decrypt(&ctx, input, output, data_len);
+    return true;
 }
 
 static void CFB_Xcrypt(UAES_CFB_Ctx_t *ctx,
@@ -436,6 +507,10 @@ static void CFB_Xcrypt(UAES_CFB_Ctx_t *ctx,
                        size_t len,
                        uint8_t encrypt)
 {
+    if (ctx->aes_ctx == NULL) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return;
+    }
     for (size_t i = 0u; i < len; ++i) {
         if (ctx->byte_pos >= ctx->segment_bytes) {
             // Shift according to the segment size.
@@ -447,7 +522,7 @@ static void CFB_Xcrypt(UAES_CFB_Ctx_t *ctx,
                          ctx->segment_bytes);
             (void)memcpy(ctx->input_block, ctx->cipher_block, 16u);
             // Generate the next cipher block.
-            Cipher(&ctx->aes_ctx, ctx->input_block, ctx->cipher_block);
+            Cipher(ctx->aes_ctx, ctx->input_block, ctx->cipher_block);
             ctx->byte_pos = 0u;
         }
         if (encrypt == 0u) {
@@ -464,13 +539,20 @@ static void CFB_Xcrypt(UAES_CFB_Ctx_t *ctx,
 #endif // UAES_ENABLE_CFB
 
 #if UAES_ENABLE_CFB1
-void UAES_CFB1_Init(UAES_CFB1_Ctx_t *ctx,
-                    const uint8_t *key,
-                    size_t key_len,
+
+bool UAES_CFB1_Init(UAES_CFB1_Ctx_t *ctx,
+                    const UAES_AES_Ctx_t *key,
                     const uint8_t *iv)
 {
-    InitAesCtx(&ctx->aes_ctx, key, key_len);
+    if (!IsKeyValid(key)) {
+        (void)memset(ctx, 0, sizeof(*ctx));
+        ctx->aes_ctx = NULL;
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
+    ctx->aes_ctx = key;
     (void)memcpy(ctx->input_block, iv, sizeof(ctx->input_block));
+    return true;
 }
 
 void UAES_CFB1_Encrypt(UAES_CFB1_Ctx_t *ctx,
@@ -481,16 +563,19 @@ void UAES_CFB1_Encrypt(UAES_CFB1_Ctx_t *ctx,
     CFB1_Xcrypt(ctx, input, output, bit_len, 1);
 }
 
-void UAES_CFB1_SimpleEncrypt(const uint8_t *key,
-                             size_t key_len,
+bool UAES_CFB1_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                              const uint8_t *iv,
                              const uint8_t *input,
                              uint8_t *output,
                              size_t bit_len)
 {
     UAES_CFB1_Ctx_t ctx;
-    UAES_CFB1_Init(&ctx, key, key_len, iv);
+    if (!UAES_CFB1_Init(&ctx, key, iv)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
     UAES_CFB1_Encrypt(&ctx, input, output, bit_len);
+    return true;
 }
 
 void UAES_CFB1_Decrypt(UAES_CFB1_Ctx_t *ctx,
@@ -501,16 +586,19 @@ void UAES_CFB1_Decrypt(UAES_CFB1_Ctx_t *ctx,
     CFB1_Xcrypt(ctx, input, output, bit_len, 0);
 }
 
-void UAES_CFB1_SimpleDecrypt(const uint8_t *key,
-                             size_t key_len,
+bool UAES_CFB1_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                              const uint8_t *iv,
                              const uint8_t *input,
                              uint8_t *output,
                              size_t bit_len)
 {
     UAES_CFB1_Ctx_t ctx;
-    UAES_CFB1_Init(&ctx, key, key_len, iv);
+    if (!UAES_CFB1_Init(&ctx, key, iv)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
     UAES_CFB1_Decrypt(&ctx, input, output, bit_len);
+    return true;
 }
 
 static void CFB1_Xcrypt(UAES_CFB1_Ctx_t *ctx,
@@ -519,13 +607,17 @@ static void CFB1_Xcrypt(UAES_CFB1_Ctx_t *ctx,
                         size_t bit_len,
                         uint8_t encrypt)
 {
+    if (ctx->aes_ctx == NULL) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return;
+    }
     uint8_t cipher_block[16u];
     for (size_t i = 0u; i < bit_len; ++i) {
         size_t byte_pos = i / 8u;
         uint8_t bit_mask = (uint8_t)(1u << (7u - (i % 8u)));
         uint8_t ct_bit = 0u;
         // Generate the cipher block.
-        Cipher(&ctx->aes_ctx, ctx->input_block, cipher_block);
+        Cipher(ctx->aes_ctx, ctx->input_block, cipher_block);
         uint8_t bit = (uint8_t)(input[byte_pos] & bit_mask);
         // When decrypting, the cipher text bit is the input bit.
         if (encrypt == 0u) {
@@ -557,14 +649,21 @@ static void CFB1_Xcrypt(UAES_CFB1_Ctx_t *ctx,
 #endif // UAES_ENABLE_CFB1
 
 #if UAES_ENABLE_OFB
-void UAES_OFB_Init(UAES_OFB_Ctx_t *ctx,
-                   const uint8_t *key,
-                   size_t key_len,
+
+bool UAES_OFB_Init(UAES_OFB_Ctx_t *ctx,
+                   const UAES_AES_Ctx_t *key,
                    const uint8_t *iv)
 {
-    InitAesCtx(&ctx->aes_ctx, key, key_len);
+    if (!IsKeyValid(key)) {
+        (void)memset(ctx, 0, sizeof(*ctx));
+        ctx->aes_ctx = NULL;
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
+    ctx->aes_ctx = key;
     (void)memcpy(ctx->cipher_stream, iv, sizeof(ctx->cipher_stream));
     ctx->byte_pos = 16u;
+    return true;
 }
 
 void UAES_OFB_Encrypt(UAES_OFB_Ctx_t *ctx,
@@ -572,10 +671,14 @@ void UAES_OFB_Encrypt(UAES_OFB_Ctx_t *ctx,
                       uint8_t *output,
                       size_t len)
 {
+    if (ctx->aes_ctx == NULL) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return;
+    }
     for (size_t i = 0u; i < len; ++i) {
         // If all the 16 bytes are used, generate the next block.
         if (ctx->byte_pos >= 16u) {
-            Cipher(&ctx->aes_ctx, ctx->cipher_stream, ctx->cipher_stream);
+            Cipher(ctx->aes_ctx, ctx->cipher_stream, ctx->cipher_stream);
             ctx->byte_pos = 0u;
         }
         output[i] = input[i] ^ ctx->cipher_stream[ctx->byte_pos];
@@ -583,16 +686,19 @@ void UAES_OFB_Encrypt(UAES_OFB_Ctx_t *ctx,
     }
 }
 
-void UAES_OFB_SimpleEncrypt(const uint8_t *key,
-                            size_t key_len,
+bool UAES_OFB_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                             const uint8_t *iv,
                             const uint8_t *input,
                             uint8_t *output,
                             size_t data_len)
 {
     UAES_OFB_Ctx_t ctx;
-    UAES_OFB_Init(&ctx, key, key_len, iv);
+    if (!UAES_OFB_Init(&ctx, key, iv)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
     UAES_OFB_Encrypt(&ctx, input, output, data_len);
+    return true;
 }
 
 void UAES_OFB_Decrypt(UAES_OFB_Ctx_t *ctx,
@@ -603,25 +709,30 @@ void UAES_OFB_Decrypt(UAES_OFB_Ctx_t *ctx,
     UAES_OFB_Encrypt(ctx, input, output, len);
 }
 
-void UAES_OFB_SimpleDecrypt(const uint8_t *key,
-                            size_t key_len,
+bool UAES_OFB_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                             const uint8_t *iv,
                             const uint8_t *input,
                             uint8_t *output,
                             size_t data_len)
 {
-    UAES_OFB_SimpleEncrypt(key, key_len, iv, input, output, data_len);
+    return UAES_OFB_SimpleEncrypt(key, iv, input, output, data_len);
 }
 #endif // UAES_ENABLE_OFB
 
 #if UAES_ENABLE_CTR
-void UAES_CTR_Init(UAES_CTR_Ctx_t *ctx,
-                   const uint8_t *key,
-                   size_t key_len,
+
+bool UAES_CTR_Init(UAES_CTR_Ctx_t *ctx,
+                   const UAES_AES_Ctx_t *key,
                    const uint8_t *nonce,
                    size_t nonce_len)
 {
-    InitAesCtx(&ctx->aes_ctx, key, key_len);
+    if (!IsKeyValid(key) || (nonce_len > 15u)) {
+        (void)memset(ctx, 0, sizeof(*ctx));
+        ctx->aes_ctx = NULL;
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
+    ctx->aes_ctx = key;
     for (size_t i = 0u; i < sizeof(ctx->counter); ++i) {
         if (i < nonce_len) {
             ctx->counter[i] = nonce[i];
@@ -630,6 +741,7 @@ void UAES_CTR_Init(UAES_CTR_Ctx_t *ctx,
         }
     }
     ctx->byte_pos = 0u;
+    return true;
 }
 
 void UAES_CTR_Encrypt(UAES_CTR_Ctx_t *ctx,
@@ -637,22 +749,25 @@ void UAES_CTR_Encrypt(UAES_CTR_Ctx_t *ctx,
                       uint8_t *output,
                       size_t len)
 {
+    if (ctx->aes_ctx == NULL) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return;
+    }
     uint8_t key_stream[16u];
     // Generate the key stream as it is not stored in the context.
-    Cipher(&ctx->aes_ctx, ctx->counter, key_stream);
+    Cipher(ctx->aes_ctx, ctx->counter, key_stream);
     for (size_t i = 0u; i < len; ++i) {
         // If all the 16 bytes are used, generate the next block.
         if (ctx->byte_pos >= 16u) {
             ctx->byte_pos = 0u;
-            IterateKeyStream(&ctx->aes_ctx, ctx->counter, key_stream);
+            IterateKeyStream(ctx->aes_ctx, ctx->counter, key_stream);
         }
         output[i] = input[i] ^ key_stream[ctx->byte_pos];
         ctx->byte_pos++;
     }
 }
 
-void UAES_CTR_SimpleEncrypt(const uint8_t *key,
-                            size_t key_len,
+bool UAES_CTR_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                             const uint8_t *nonce,
                             size_t nonce_len,
                             const uint8_t *input,
@@ -660,8 +775,12 @@ void UAES_CTR_SimpleEncrypt(const uint8_t *key,
                             size_t data_len)
 {
     UAES_CTR_Ctx_t ctx;
-    UAES_CTR_Init(&ctx, key, key_len, nonce, nonce_len);
+    if (!UAES_CTR_Init(&ctx, key, nonce, nonce_len)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
     UAES_CTR_Encrypt(&ctx, input, output, data_len);
+    return true;
 }
 
 void UAES_CTR_Decrypt(UAES_CTR_Ctx_t *ctx,
@@ -672,21 +791,19 @@ void UAES_CTR_Decrypt(UAES_CTR_Ctx_t *ctx,
     UAES_CTR_Encrypt(ctx, input, output, len);
 }
 
-void UAES_CTR_SimpleDecrypt(const uint8_t *key,
-                            size_t key_len,
+bool UAES_CTR_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                             const uint8_t *nonce,
                             size_t nonce_len,
                             const uint8_t *input,
                             uint8_t *output,
                             size_t data_len)
 {
-    UAES_CTR_SimpleEncrypt(key,
-                           key_len,
-                           nonce,
-                           nonce_len,
-                           input,
-                           output,
-                           data_len);
+    return UAES_CTR_SimpleEncrypt(key,
+                                  nonce,
+                                  nonce_len,
+                                  input,
+                                  output,
+                                  data_len);
 }
 
 #endif
@@ -712,53 +829,49 @@ static bool CCM_IsTagLengthValid(uint8_t tag_len)
     return (tag_len >= 4u) && (tag_len <= 16u) && ((tag_len % 2u) == 0u);
 }
 
-void UAES_CCM_Init(UAES_CCM_Ctx_t *ctx,
-                   const uint8_t *key,
-                   size_t key_len,
-                   const uint8_t *nonce,
-                   uint8_t nonce_len,
-                   size_t aad_len,
-                   size_t data_len,
-                   uint8_t tag_len)
+// Encode the message length before reading the key or nonce.
+static bool CCM_Prepare(UAES_CCM_Ctx_t *ctx,
+                        uint8_t nonce_len,
+                        size_t data_len,
+                        uint8_t tag_len)
 {
-    (void)memset(ctx, 0, sizeof(UAES_CCM_Ctx_t));
     if (!CCM_IsTagLengthValid(tag_len) || (nonce_len < 7u)
         || (nonce_len > 13u)) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
-        return;
+        return false;
     }
-    // B0 holds exactly 15 - nonce_len length bytes. Reject any remaining
-    // high bytes before reading the key or nonce, even on narrow targets.
+    // B0 holds exactly 15 - nonce_len length bytes.
     size_t tmp = data_len;
     for (uint8_t i = 15u; i > nonce_len; --i) {
         ctx->cbc_buf[i] = (uint8_t)tmp;
+        ctx->counter[i] = 0u;
         tmp >>= 8u;
     }
-    if (tmp != 0u) {
-        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
-        return;
-    }
-    InitAesCtx(&ctx->aes_ctx, key, key_len);
-    uint8_t tag_bits_l = 14u - (uint8_t)nonce_len;
+    uint8_t tag_bits_l = 14u - nonce_len;
     uint8_t tag_bits_m = (uint8_t)((tag_len - 2u) / 2u);
-    ctx->cbc_buf[0u] = tag_bits_l | (uint8_t)(tag_bits_m << 3u);
-    if (aad_len > 0u) {
-        ctx->cbc_buf[0u] |= 0x40u;
-    }
     ctx->counter[0u] = tag_bits_l;
+    ctx->cbc_buf[0u] = tag_bits_l | (uint8_t)(tag_bits_m << 3u);
+    // Both lengths fit in nibbles. Zero marks a rejected initialization.
+    ctx->nonce_len = nonce_len | (uint8_t)((tag_len / 2u) << 4u);
+    return tmp == 0u;
+}
+
+static void CCM_Begin(UAES_CCM_Ctx_t *ctx,
+                      const uint8_t *nonce,
+                      uint8_t nonce_len,
+                      size_t aad_len)
+{
+    ctx->aad_byte_pos = 0u;
     for (uint8_t i = 1u; i <= nonce_len; ++i) {
         ctx->counter[i] = nonce[i - 1u];
         ctx->cbc_buf[i] = nonce[i - 1u];
     }
-    // Both lengths fit in nibbles. Zero marks a rejected initialization,
-    // without adding per-context RAM or changing the context layout.
-    ctx->nonce_len = nonce_len | (uint8_t)((tag_len / 2u) << 4u);
     // Process AAD length field.
     if (aad_len > 0u) {
-        Cipher(&ctx->aes_ctx, ctx->cbc_buf, ctx->cbc_buf);
+        ctx->cbc_buf[0u] |= 0x40u;
+        Cipher(ctx->aes_ctx, ctx->cbc_buf, ctx->cbc_buf);
         uint8_t aad_len_bytes;
         if (aad_len < 0xFF00u) {
-            ctx->aad_byte_pos = 0u;
             aad_len_bytes = 2u;
 #if defined(SIZE_MAX) && defined(UINT32_MAX) && (SIZE_MAX > UINT32_MAX)
         } else if (aad_len > UINT32_MAX) {
@@ -773,7 +886,7 @@ void UAES_CCM_Init(UAES_CCM_Ctx_t *ctx,
             ctx->aad_byte_pos = 2u;
             aad_len_bytes = 4u;
         }
-        tmp = aad_len;
+        size_t tmp = aad_len;
         for (uint8_t i = 0u; i < aad_len_bytes; ++i) {
             // Emit leading zeros when the length field is wider than size_t.
             ctx->cbc_buf[ctx->aad_byte_pos + aad_len_bytes - 1u - i] ^= (uint8_t)tmp;
@@ -786,6 +899,26 @@ void UAES_CCM_Init(UAES_CCM_Ctx_t *ctx,
     ctx->byte_pos = 16u;
 }
 
+bool UAES_CCM_Init(UAES_CCM_Ctx_t *ctx,
+                   const UAES_AES_Ctx_t *key,
+                   const uint8_t *nonce,
+                   uint8_t nonce_len,
+                   size_t aad_len,
+                   size_t data_len,
+                   uint8_t tag_len)
+{
+    if (!CCM_Prepare(ctx, nonce_len, data_len, tag_len)
+        || !IsKeyValid(key)) {
+        (void)memset(ctx, 0, sizeof(*ctx));
+        ctx->aes_ctx = NULL;
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
+    ctx->aes_ctx = key;
+    CCM_Begin(ctx, nonce, nonce_len, aad_len);
+    return true;
+}
+
 void UAES_CCM_AddAad(UAES_CCM_Ctx_t *ctx, const uint8_t *aad, size_t len)
 {
     if (ctx->nonce_len == 0u) {
@@ -794,7 +927,7 @@ void UAES_CCM_AddAad(UAES_CCM_Ctx_t *ctx, const uint8_t *aad, size_t len)
     }
     for (size_t i = 0u; i < len; ++i) {
         if (ctx->aad_byte_pos >= 16u) {
-            Cipher(&ctx->aes_ctx, ctx->cbc_buf, ctx->cbc_buf);
+            Cipher(ctx->aes_ctx, ctx->cbc_buf, ctx->cbc_buf);
             ctx->aad_byte_pos = 0u;
         }
         ctx->cbc_buf[ctx->aad_byte_pos] ^= aad[i];
@@ -836,8 +969,8 @@ void UAES_CCM_GenerateTag(const UAES_CCM_Ctx_t *ctx,
             ctr_tag[i] = 0u;
         }
     }
-    Cipher(&ctx->aes_ctx, ctr_tag, ctr_tag);
-    Cipher(&ctx->aes_ctx, ctx->cbc_buf, cbc_tag);
+    Cipher(ctx->aes_ctx, ctr_tag, ctr_tag);
+    Cipher(ctx->aes_ctx, ctx->cbc_buf, cbc_tag);
     XorBlocks(ctr_tag, cbc_tag, cbc_tag);
     (void)memcpy(tag, cbc_tag, tag_len);
 }
@@ -856,8 +989,7 @@ bool UAES_CCM_VerifyTag(const UAES_CCM_Ctx_t *ctx,
     return CompareTags(expected_tag, tag, tag_len);
 }
 
-void UAES_CCM_SimpleEncrypt(const uint8_t *key,
-                            size_t key_len,
+bool UAES_CCM_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                             const uint8_t *nonce,
                             uint8_t nonce_len,
                             const uint8_t *aad,
@@ -869,21 +1001,17 @@ void UAES_CCM_SimpleEncrypt(const uint8_t *key,
                             uint8_t tag_len)
 {
     UAES_CCM_Ctx_t ctx;
-    UAES_CCM_Init(&ctx,
-                  key,
-                  key_len,
-                  nonce,
-                  nonce_len,
-                  aad_len,
-                  data_len,
-                  tag_len);
+    if (!UAES_CCM_Init(&ctx, key, nonce, nonce_len, aad_len, data_len, tag_len)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
     UAES_CCM_AddAad(&ctx, aad, aad_len);
     UAES_CCM_Encrypt(&ctx, input, output, data_len);
     UAES_CCM_GenerateTag(&ctx, tag, tag_len);
+    return true;
 }
 
-bool UAES_CCM_SimpleDecrypt(const uint8_t *key,
-                            size_t key_len,
+bool UAES_CCM_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                             const uint8_t *nonce,
                             uint8_t nonce_len,
                             const uint8_t *aad,
@@ -895,15 +1023,7 @@ bool UAES_CCM_SimpleDecrypt(const uint8_t *key,
                             uint8_t tag_len)
 {
     UAES_CCM_Ctx_t ctx;
-    UAES_CCM_Init(&ctx,
-                  key,
-                  key_len,
-                  nonce,
-                  nonce_len,
-                  aad_len,
-                  data_len,
-                  tag_len);
-    if (ctx.nonce_len == 0u) {
+    if (!UAES_CCM_Init(&ctx, key, nonce, nonce_len, aad_len, data_len, tag_len)) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
         return false;
     }
@@ -939,25 +1059,26 @@ static void GCM_XorBitLength(uint8_t field[8u], size_t byte_len)
     }
 }
 
-void UAES_GCM_Init(UAES_GCM_Ctx_t *ctx,
-                   const uint8_t *key,
-                   size_t key_len,
+bool UAES_GCM_Init(UAES_GCM_Ctx_t *ctx,
+                   const UAES_AES_Ctx_t *key,
                    const uint8_t *iv,
                    size_t iv_len)
 {
-    (void)memset(ctx, 0, sizeof(UAES_GCM_Ctx_t));
-    // A zero keysize_word marks an invalid context until the next Init.
-    if (iv_len == 0u) {
+    if ((iv_len == 0u) || !IsKeyValid(key)) {
+        (void)memset(ctx, 0, sizeof(*ctx));
+        ctx->aes_ctx = NULL;
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
-        return;
+        return false;
     }
-    InitAesCtx(&ctx->aes_ctx, key, key_len);
+    ctx->aes_ctx = key;
+    ctx->data_len = 0u;
+    ctx->aad_len = 0u;
+    (void)memset(ctx->hash_buf, 0, sizeof(ctx->hash_buf));
 
-    // Compute the hash key by encrypting a zero vector with AES cipher
-    uint8_t hash_key[16u];
-    (void)memset(hash_key, 0, sizeof(hash_key));
-    Cipher(&ctx->aes_ctx, hash_key, hash_key);
-    DataToGhashState(hash_key, ctx->hash_key);
+    // The counter is available as scratch until the IV is processed.
+    Cipher(ctx->aes_ctx, ctx->hash_buf, ctx->counter);
+    DataToGhashState(ctx->counter, ctx->hash_key);
+    (void)memset(ctx->counter, 0, sizeof(ctx->counter));
 
     // If iv is 12 bytes, use it directly as the initial counter value.
     // Otherwise, compute the initial counter value from the IV with GHash.
@@ -982,11 +1103,12 @@ void UAES_GCM_Init(UAES_GCM_Ctx_t *ctx,
         GCM_XorBitLength(&ctx->counter[8u], iv_len);
         Ghash(ctx, ctx->counter, ctx->counter);
     }
+    return true;
 }
 
 void UAES_GCM_AddAad(UAES_GCM_Ctx_t *ctx, const uint8_t *aad, size_t len)
 {
-    if (ctx->aes_ctx.keysize_word == 0u) {
+    if (ctx->aes_ctx == NULL) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
         return;
     }
@@ -1022,7 +1144,7 @@ void UAES_GCM_GenerateTag(const UAES_GCM_Ctx_t *ctx,
                           uint8_t *tag,
                           size_t tag_len)
 {
-    if ((ctx->aes_ctx.keysize_word == 0u) || !GCM_IsTagLengthValid(tag_len)) {
+    if ((ctx->aes_ctx == NULL) || !GCM_IsTagLengthValid(tag_len)) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
         return;
     }
@@ -1058,7 +1180,7 @@ void UAES_GCM_GenerateTag(const UAES_GCM_Ctx_t *ctx,
         }
     }
     // The tag is the encrypted counter0 XORed with the hash_buf.
-    Cipher(&ctx->aes_ctx, counter0, counter0);
+    Cipher(ctx->aes_ctx, counter0, counter0);
     for (size_t i = 0u; i < tag_len; ++i) {
         tag[i] = hash_buf[i] ^ counter0[i];
     }
@@ -1068,7 +1190,7 @@ bool UAES_GCM_VerifyTag(const UAES_GCM_Ctx_t *ctx,
                         const uint8_t *tag,
                         size_t tag_len)
 {
-    if ((ctx->aes_ctx.keysize_word == 0u) || !GCM_IsTagLengthValid(tag_len)) {
+    if ((ctx->aes_ctx == NULL) || !GCM_IsTagLengthValid(tag_len)) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
         return false;
     }
@@ -1077,8 +1199,7 @@ bool UAES_GCM_VerifyTag(const UAES_GCM_Ctx_t *ctx,
     return CompareTags(expected_tag, tag, tag_len);
 }
 
-void UAES_GCM_SimpleEncrypt(const uint8_t *key,
-                            size_t key_len,
+bool UAES_GCM_SimpleEncrypt(const UAES_AES_Ctx_t *key,
                             const uint8_t *iv,
                             size_t iv_len,
                             const uint8_t *aad,
@@ -1089,19 +1210,22 @@ void UAES_GCM_SimpleEncrypt(const uint8_t *key,
                             uint8_t *tag,
                             size_t tag_len)
 {
-    if ((iv_len == 0u) || !GCM_IsTagLengthValid(tag_len)) {
+    if (!GCM_IsTagLengthValid(tag_len)) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
-        return;
+        return false;
     }
     UAES_GCM_Ctx_t ctx;
-    UAES_GCM_Init(&ctx, key, key_len, iv, iv_len);
+    if (!UAES_GCM_Init(&ctx, key, iv, iv_len)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
     UAES_GCM_AddAad(&ctx, aad, aad_len);
     UAES_GCM_Encrypt(&ctx, input, output, data_len);
     UAES_GCM_GenerateTag(&ctx, tag, tag_len);
+    return true;
 }
 
-bool UAES_GCM_SimpleDecrypt(const uint8_t *key,
-                            size_t key_len,
+bool UAES_GCM_SimpleDecrypt(const UAES_AES_Ctx_t *key,
                             const uint8_t *iv,
                             size_t iv_len,
                             const uint8_t *aad,
@@ -1112,12 +1236,15 @@ bool UAES_GCM_SimpleDecrypt(const uint8_t *key,
                             const uint8_t *tag,
                             size_t tag_len)
 {
-    if ((iv_len == 0u) || !GCM_IsTagLengthValid(tag_len)) {
+    if (!GCM_IsTagLengthValid(tag_len)) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
         return false;
     }
     UAES_GCM_Ctx_t ctx;
-    UAES_GCM_Init(&ctx, key, key_len, iv, iv_len);
+    if (!UAES_GCM_Init(&ctx, key, iv, iv_len)) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return false;
+    }
     UAES_GCM_AddAad(&ctx, aad, aad_len);
     UAES_GCM_Decrypt(&ctx, input, output, data_len);
     if (!UAES_GCM_VerifyTag(&ctx, tag, tag_len)) {
@@ -1173,13 +1300,13 @@ static void GCM_Xcrypt(UAES_GCM_Ctx_t *ctx,
                        uint8_t *output,
                        bool encrypt)
 {
-    if (ctx->aes_ctx.keysize_word == 0u) {
+    if (ctx->aes_ctx == NULL) {
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
         return;
     }
     uint8_t key_stream[16u];
     // Generate the key stream as it is not stored in the context.
-    Cipher(&ctx->aes_ctx, ctx->counter, key_stream);
+    Cipher(ctx->aes_ctx, ctx->counter, key_stream);
     for (size_t i = 0u; i < len; i++) {
         if ((ctx->data_len % 16u) == 0u) {
             // GCM uses inc32 (SP 800-38D), not the full-width CTR increment.
@@ -1189,7 +1316,7 @@ static void GCM_Xcrypt(UAES_GCM_Ctx_t *ctx,
                     break;
                 }
             }
-            Cipher(&ctx->aes_ctx, ctx->counter, key_stream);
+            Cipher(ctx->aes_ctx, ctx->counter, key_stream);
             // Do Ghash for previous block.
             // If called the first time in this function, it compute the Ghash
             // for the last block of AAD. If len_aad == 0, then the hash_buf is
@@ -1302,50 +1429,6 @@ static void MixColumns(State_t state)
     }
 }
 
-// Initialize the context of AES cipher.
-static void InitAesCtx(UAES_AES_Ctx_t *ctx, const uint8_t *key, size_t key_len)
-{
-#if UAES_SBOX_CONFIG == 1
-    EnsureSboxInitialized();
-#endif
-    // A valid key length is required as input.
-    // However, if an invalid key length is given, set it to a valid value to
-    // avoid crashing.
-    ctx->keysize_word = 0u;
-#if UAES_ENABLE_128
-    if (key_len == 16u) {
-        ctx->keysize_word = 4u;
-    }
-#endif
-#if UAES_ENABLE_192
-    if (key_len == 24u) {
-        ctx->keysize_word = 6u;
-    }
-#endif
-#if UAES_ENABLE_256
-    if (key_len == 32u) {
-        ctx->keysize_word = 8u;
-    }
-#endif
-    if (ctx->keysize_word == 0u) {
-        ctx->keysize_word = (uint8_t)(UAES_MAX_KEY_SIZE / 32u);
-    }
-#if UAES_32BIT_CONFIG == 0
-    (void)memcpy(ctx->key, key, ctx->keysize_word * 4u);
-#else
-    for (uint8_t i = 0u; i < ctx->keysize_word; ++i) {
-        ctx->key[i] = 0u;
-        for (uint8_t j = 0u; j < 4u; ++j) {
-            uint32_t shift = (uint32_t)j * 8u;
-            ctx->key[i] |= ((uint32_t)key[(i * 4u) + j]) << shift;
-        }
-    }
-#endif
-#if UAES_KEY_CONFIG
-    ExpandRoundKey(ctx);
-#endif
-}
-
 #if UAES_KEY_CONFIG
 // This function adds the round key to state.
 // The round key is added to the state by an XOR function.
@@ -1358,21 +1441,21 @@ static void AddRoundKey(const UAES_AES_Ctx_t *ctx, uint8_t round, State_t state)
 }
 
 // Expand the round key. This is only called at the initialization.
-static void ExpandRoundKey(UAES_AES_Ctx_t *ctx)
+static void ExpandRoundKey(UAES_AES_Ctx_t *ctx, uint8_t key_words)
 {
     // The round constant word array, RCON[i], contains the values given by
     // x power i in the field GF(2^8).
     static const uint8_t RCON[10] = { 0x01, 0x02, 0x04, 0x08, 0x10,
                                       0x20, 0x40, 0x80, 0x1b, 0x36 };
-    uint8_t round_key_len = (uint8_t)((ctx->keysize_word + 7u) * 4u);
+    uint8_t round_key_len = (uint8_t)((key_words + 7u) * 4u);
     uint8_t rcon_idx = 0u;
-    for (uint8_t i = ctx->keysize_word; i < round_key_len; ++i) {
+    for (uint8_t i = key_words; i < round_key_len; ++i) {
         uint8_t tmp[4]; // Store the intermediate results
         tmp[0] = ctx->key[(i * 4u) - 4u];
         tmp[1] = ctx->key[(i * 4u) - 3u];
         tmp[2] = ctx->key[(i * 4u) - 2u];
         tmp[3] = ctx->key[(i * 4u) - 1u];
-        if ((i % ctx->keysize_word) == 0u) {
+        if ((i % key_words) == 0u) {
             uint8_t tt = tmp[0];
             tmp[0] = SubByte(tmp[1]) ^ RCON[rcon_idx];
             tmp[1] = SubByte(tmp[2]);
@@ -1381,7 +1464,7 @@ static void ExpandRoundKey(UAES_AES_Ctx_t *ctx)
             rcon_idx++;
         }
 #if UAES_ENABLE_256
-        if ((ctx->keysize_word == 8u) && ((i % 8u) == 4u)) {
+        if ((key_words == 8u) && ((i % 8u) == 4u)) {
             tmp[0] = SubByte(tmp[0]);
             tmp[1] = SubByte(tmp[1]);
             tmp[2] = SubByte(tmp[2]);
@@ -1389,7 +1472,7 @@ static void ExpandRoundKey(UAES_AES_Ctx_t *ctx)
         }
 #endif
         uint8_t p = i * 4u;
-        uint8_t q = (i - ctx->keysize_word) * 4u;
+        uint8_t q = (i - key_words) * 4u;
         ctx->key[p] = ctx->key[q] ^ tmp[0];
         ctx->key[p + 1u] = ctx->key[q + 1u] ^ tmp[1];
         ctx->key[p + 2u] = ctx->key[q + 2u] ^ tmp[2];
@@ -1690,46 +1773,6 @@ static void MixColumns(State_t state)
     state[3] ^= sum ^ WordTimes2(state[3] ^ tmp);
 }
 
-// Initialize the context of AES cipher.
-static void InitAesCtx(UAES_AES_Ctx_t *ctx, const uint8_t *key, size_t key_len)
-{
-#if UAES_SBOX_CONFIG == 1
-    EnsureSboxInitialized();
-#endif
-    // A valid key length is required as input.
-    // However, if an invalid key length is given, set it to a valid value to
-    // avoid crashing.
-    ctx->keysize_word = 0u;
-#if UAES_ENABLE_128
-    if (key_len == 16u) {
-        ctx->keysize_word = 4u;
-    }
-#endif
-#if UAES_ENABLE_192
-    if (key_len == 24u) {
-        ctx->keysize_word = 6u;
-    }
-#endif
-#if UAES_ENABLE_256
-    if (key_len == 32u) {
-        ctx->keysize_word = 8u;
-    }
-#endif
-    if (ctx->keysize_word == 0u) {
-        ctx->keysize_word = (uint8_t)(UAES_MAX_KEY_SIZE / 32u);
-    }
-    for (uint8_t i = 0u; i < ctx->keysize_word; ++i) {
-        ctx->key[i] = 0u;
-        for (uint8_t j = 0u; j < 4u; ++j) {
-            uint32_t shift = (uint32_t)j * 8u;
-            ctx->key[i] |= ((uint32_t)key[(i * 4u) + j]) << shift;
-        }
-    }
-#if UAES_KEY_CONFIG
-    ExpandRoundKey(ctx);
-#endif
-}
-
 #if UAES_KEY_CONFIG
 // This function adds the round key to state.
 // The round key is added to the state by an XOR function.
@@ -1744,29 +1787,29 @@ static void AddRoundKey(const UAES_AES_Ctx_t *ctx, uint8_t round, State_t state)
 }
 
 // Expand the round key. This is only called at the initialization.
-static void ExpandRoundKey(UAES_AES_Ctx_t *ctx)
+static void ExpandRoundKey(UAES_AES_Ctx_t *ctx, uint8_t key_words)
 {
     // The round constant word array, RCON[i], contains the values given by
     // x power i in the field GF(2^8).
     static const uint8_t RCON[10] = { 0x01, 0x02, 0x04, 0x08, 0x10,
                                       0x20, 0x40, 0x80, 0x1b, 0x36 };
-    uint8_t round_key_len = (uint8_t)((ctx->keysize_word + 7u) * 4u);
+    uint8_t round_key_len = (uint8_t)((key_words + 7u) * 4u);
     uint8_t rcon_idx = 0u;
-    for (uint8_t i = ctx->keysize_word; i < round_key_len; ++i) {
+    for (uint8_t i = key_words; i < round_key_len; ++i) {
         uint32_t tmp; // Store the intermediate results
         tmp = ctx->key[i - 1u];
-        if ((i % ctx->keysize_word) == 0u) {
+        if ((i % key_words) == 0u) {
             tmp = (tmp >> 8u) | (tmp << 24u);
             tmp = SubWord(tmp);
             tmp = tmp ^ (uint32_t)RCON[rcon_idx];
             rcon_idx++;
         }
 #if UAES_ENABLE_256
-        if ((ctx->keysize_word == 8u) && ((i % 8u) == 4u)) {
+        if ((key_words == 8u) && ((i % 8u) == 4u)) {
             tmp = SubWord(tmp);
         }
 #endif
-        ctx->key[i] = ctx->key[i - ctx->keysize_word] ^ tmp;
+        ctx->key[i] = ctx->key[i - key_words] ^ tmp;
     }
     // Do transpose here to make the best use of 32-bit CPU.
     for (uint8_t i = 0u; i < round_key_len; i += 4u) {
@@ -2230,12 +2273,12 @@ static void CCM_Xcrypt(UAES_CCM_Ctx_t *ctx,
     }
     uint8_t key_stream[16u];
     // Generate the key stream as it is not stored in the context.
-    Cipher(&ctx->aes_ctx, ctx->counter, key_stream);
+    Cipher(ctx->aes_ctx, ctx->counter, key_stream);
     for (size_t i = 0u; i < len; ++i) {
         if (ctx->byte_pos >= 16u) {
             ctx->byte_pos = 0u;
-            IterateKeyStream(&ctx->aes_ctx, ctx->counter, key_stream);
-            Cipher(&ctx->aes_ctx, ctx->cbc_buf, ctx->cbc_buf);
+            IterateKeyStream(ctx->aes_ctx, ctx->counter, key_stream);
+            Cipher(ctx->aes_ctx, ctx->cbc_buf, ctx->cbc_buf);
         }
         if (encrypt) {
             ctx->cbc_buf[ctx->byte_pos] ^= input[i];
