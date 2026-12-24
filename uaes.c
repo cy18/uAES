@@ -727,6 +727,17 @@ void UAES_CCM_Init(UAES_CCM_Ctx_t *ctx,
         // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
         return;
     }
+    // B0 holds exactly 15 - nonce_len length bytes. Reject any remaining
+    // high bytes before reading the key or nonce, even on narrow targets.
+    size_t tmp = data_len;
+    for (uint8_t i = 15u; i > nonce_len; --i) {
+        ctx->cbc_buf[i] = (uint8_t)tmp;
+        tmp >>= 8u;
+    }
+    if (tmp != 0u) {
+        // cppcheck-suppress misra-c2012-15.5 ; local failure path has no pending cleanup
+        return;
+    }
     InitAesCtx(&ctx->aes_ctx, key, key_len);
     uint8_t tag_bits_l = 14u - (uint8_t)nonce_len;
     uint8_t tag_bits_m = (uint8_t)((tag_len - 2u) / 2u);
@@ -738,12 +749,6 @@ void UAES_CCM_Init(UAES_CCM_Ctx_t *ctx,
     for (uint8_t i = 1u; i <= nonce_len; ++i) {
         ctx->counter[i] = nonce[i - 1u];
         ctx->cbc_buf[i] = nonce[i - 1u];
-    }
-    size_t tmp = data_len;
-    for (uint8_t i = 15u; i > nonce_len; --i) {
-        ctx->counter[i] = 0u;
-        ctx->cbc_buf[i] = (uint8_t)tmp;
-        tmp >>= 8u;
     }
     // Both lengths fit in nibbles. Zero marks a rejected initialization,
     // without adding per-context RAM or changing the context layout.

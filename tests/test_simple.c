@@ -1690,6 +1690,56 @@ static void TestGcm(void)
 #endif // UAES_ENABLE_GCM
 
 #if UAES_ENABLE_CCM
+static void TestCcmDataLengths(void)
+{
+    const uint8_t nonce[13u] = { 0u };
+    UAES_CCM_Ctx_t ctx;
+    for (uint8_t n = 7u; n <= 13u; ++n) {
+        // Only Init needs the declared message length. No large buffers.
+        size_t max_len = 0u;
+        for (size_t i = 0u; (i < 15u - n) && (i < sizeof(size_t)); ++i) {
+            max_len = (max_len << 8u) | 0xFFu;
+        }
+        UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, n,
+                      0u, max_len, 16u);
+        CheckCondition(ctx.nonce_len != 0u, "CCM largest representable message");
+        size_t remaining = max_len;
+        for (uint8_t i = 15u; i > n; --i) {
+            CheckCondition(ctx.cbc_buf[i] == (uint8_t)remaining, "CCM B0 length");
+            remaining >>= 8u;
+        }
+        if (max_len == SIZE_MAX) {
+            continue;
+        }
+
+        size_t too_long = max_len + 1u;
+        uint8_t out = 0xA5u;
+        uint8_t tag[16u];
+        (void)memset(tag, 0xA5, sizeof(tag));
+        UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, n,
+                      0u, too_long, 16u);
+        UAES_CCM_AddAad(&ctx, NULL, 1u);
+        UAES_CCM_Encrypt(&ctx, NULL, &out, 1u);
+        UAES_CCM_Decrypt(&ctx, NULL, &out, 1u);
+        UAES_CCM_GenerateTag(&ctx, tag, sizeof(tag));
+        CheckCondition(!UAES_CCM_VerifyTag(&ctx, NULL, sizeof(tag)),
+                       "CCM oversized message invalidates previous state");
+        UAES_CCM_SimpleEncrypt(NULL, AUTH_TEST_KEY_LEN, NULL, n, NULL, 0u,
+                               NULL, &out, too_long, tag, sizeof(tag));
+        CheckCondition(!UAES_CCM_SimpleDecrypt(NULL, AUTH_TEST_KEY_LEN, NULL, n,
+                           NULL, 0u, NULL, &out, SIZE_MAX, NULL, sizeof(tag)),
+                       "CCM oversized message rejected");
+        CheckCondition(out == 0xA5u, "CCM oversized message preserves output");
+        for (size_t i = 0u; i < sizeof(tag); ++i) {
+            CheckCondition(tag[i] == 0xA5u, "CCM oversized message preserves tag");
+        }
+    }
+    UAES_CCM_Init(&ctx, AUTH_TEST_KEY, AUTH_TEST_KEY_LEN, nonce, 13u, 0u, 0u, 16u);
+    uint8_t tag[16u];
+    UAES_CCM_GenerateTag(&ctx, tag, sizeof(tag));
+    CheckCondition(UAES_CCM_VerifyTag(&ctx, tag, sizeof(tag)), "CCM data length recovery");
+}
+
 static void TestCcmTagBoundaries(void)
 {
     const uint8_t nonce[13u] = { 0u };
@@ -2011,6 +2061,7 @@ void UAES_TestSimple(size_t *p_pass_num, size_t *p_fail_num)
 #if UAES_ENABLE_CCM
     TestCcm();
     TestCcmWithAad();
+    TestCcmDataLengths();
     TestCcmTagBoundaries();
 #endif
 #if UAES_ENABLE_GCM

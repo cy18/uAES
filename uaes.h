@@ -940,9 +940,9 @@ typedef struct {
  * The tag_len is the length of the authentication tag. It must be even and
  * between 4~16. The recommended tag length is 16. The tag_len should be given
  * at initialization as required by the algorithm of authentication.
- * An invalid tag or nonce length leaves a rejected context: AddAad, Encrypt,
- * Decrypt and GenerateTag do nothing, and VerifyTag returns false. Call Init
- * again with valid lengths to reuse it.
+ * Init rejects invalid tag or nonce lengths and any data_len that does not
+ * fit the length field. After a rejected Init, AddAad, Encrypt, Decrypt and
+ * GenerateTag do nothing and VerifyTag returns false until a successful Init.
  *
  * @param ctx The context to initialize.
  * @param key The key to use.
@@ -1058,7 +1058,7 @@ extern bool UAES_CCM_VerifyTag(const UAES_CCM_Ctx_t *ctx,
  *
  * All the rules of UAES_CCM_Init, UAES_CCM_Encrypt and UAES_CCM_GenerateTag
  * apply here.
- * Invalid tag or nonce lengths leave output and tag unchanged.
+ * Any length rejected by UAES_CCM_Init leaves output and tag unchanged.
  *
  * @param key The key to use.
  * @param key_len The length of the key in bytes. It must be 16, 24, or 32.
@@ -1089,7 +1089,7 @@ extern void UAES_CCM_SimpleEncrypt(const uint8_t *key,
  *
  * All the rules of UAES_CCM_Init, UAES_CCM_Decrypt and UAES_CCM_VerifyTag apply
  * here.
- * Invalid tag or nonce lengths return false without reading input or tag and
+ * Lengths rejected by UAES_CCM_Init return false without reading input or tag and
  * leave output unchanged. For valid lengths, a mismatching tag returns false
  * and clears data_len bytes of output, including for in-place decryption.
  * Always check the return value before using output. The expected tag length
