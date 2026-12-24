@@ -31,6 +31,9 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
+      - name: Check enabled and disabled key types
+        run: python3 tests/check_key_api.py
+
       - name: Configure
         run: cmake -S tests -B build -DTEST_ALL_OPTIONS=1 -DCMAKE_BUILD_TYPE=Release
 

@@ -1,5 +1,6 @@
 /* MIT License. Copyright (c) 2026 Yu Chen. See ../LICENSE. */
 #include "uaes.h"
+#include "test_key.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -38,11 +39,13 @@ int main(void)
     const size_t key_lengths[] = {16u, 24u, 32u};
 
     for (size_t i = 0u; i < 3u; ++i) {
+        UAES_AES_Ctx_t aes;
+        Check(InitTestKey(&aes, key, key_lengths[i]));
         memset(output, 0xa5, sizeof(output));
         memcpy(saved_output, output, sizeof(output));
         /* Initialize padding too, so the complete-context no-op check is valid. */
         memset(&ctx, 0, sizeof(ctx));
-        UAES_CBC_Init(&ctx, key, key_lengths[i], iv);
+        Check(UAES_CBC_Init(&ctx, &aes, iv));
         memcpy(saved_ctx, &ctx, sizeof(ctx));
         UAES_CBC_Encrypt(&ctx, input, output, 0u);
         Check(memcmp(saved_ctx, &ctx, sizeof(ctx)) == 0);
@@ -58,12 +61,12 @@ int main(void)
         Check(memcmp(saved_ctx, &ctx, sizeof(ctx)) == 0);
         Check(memcmp(saved_output, output, sizeof(output)) == 0);
 
-        UAES_CBC_SimpleEncrypt(key, key_lengths[i], iv, input, output, 0u);
+        Check(UAES_CBC_SimpleEncrypt(&aes, iv, input, output, 0u));
         Check(memcmp(saved_output, output, sizeof(output)) == 0);
-        UAES_CBC_SimpleDecrypt(key, key_lengths[i], iv, output, output, 0u);
+        Check(UAES_CBC_SimpleDecrypt(&aes, iv, output, output, 0u));
         Check(memcmp(saved_output, output, sizeof(output)) == 0);
 
-        UAES_CBC_Init(&ctx, key, key_lengths[i], iv);
+        Check(UAES_CBC_Init(&ctx, &aes, iv));
         UAES_CBC_Decrypt(&ctx, output, output, sizeof(output));
         Check(memcmp(input, output, sizeof(output)) == 0);
     }
