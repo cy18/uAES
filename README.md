@@ -37,7 +37,7 @@ The accepted design direction prioritizes small and predictable Flash and RAM us
    - 8-bit mode suits 8-bit CPUs.
    - 32-bit mode is optimized for 32-bit CPUs. Depending on the compiler and other options, it can be 30%~220% faster. Refer to tests/benchmark_result.md for details.
    - Using 8-bit mode on 32-bit CPUs can reduce code size.
-11. Offers options to trade between CPU time, RAM usage, and code size. The code size can be reduced to as low as 738 bytes, and the RAM usage of the context can be reduced to as low as 34 bytes. Refer to the [Configuration](#configuration) section, [test_size_result](tests/test_size_result.md), and [benchmark_result](tests/benchmark_result.md) for details.
+11. Offers options to trade between CPU time, RAM usage, and code size. See [Configuration](#configuration) and [Benchmark](#benchmark).
 12. Thoroughly tested with test vectors from [NIST](https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program) using GitHub Actions.
 
 ## Usage
@@ -137,14 +137,41 @@ Here are some recommendations if you are not sure which mode to use:
 
 - Try to use the default configuration first. It usually works for most cases.
 - The options can be configured by passing the corresponding macros to the compiler. They can also be configured by adding corresponding definitions at the beginning of `uaes.h`.
+
+The advice below assumes your build can discard individual unused functions.
+See [CMake configuration](#cmake-configuration) for the Arm GCC options.
+
 - Most compilers are able to remove unused functions automatically, so it is usually unnecessary to turn unused modes off. Just leave them on and let the compiler do the dirty work.
-- The default configuration is already optimized for RAM usage. However, the RAM usage can be further reduced by disabling AES-192 and AES-256, i.e., setting UAES_ENABLE_AES_192=0 and UAES_ENABLE_AES_256=0.
+- The default configuration is already optimized for RAM usage. However, the RAM usage can be further reduced by disabling AES-192 and AES-256, i.e., setting UAES_ENABLE_192=0 and UAES_ENABLE_256=0.
 - Setting UAES_32BIT_CONFIG=1 will improve the performance on 32-bit CPUs. The code size and RAM may increase slightly, depending on the compiler.
 - Setting UAES_KEY_CONFIG=1 will improve the performance effectively. It will increase the RAM usage by about 200 bytes. If the context is allocated as a global variable or static variable, the worst result is a failure at linking, which is not a big deal. However, if the context is allocated as a local variable, or you are using the context-free APIs (which allocate the context as a local variable internally), this may cause a stack overflow if the stack size is limited. This is very DANGEROUS. Please make sure you know what you are doing before using this option.
 - If the speed is still not fast enough, you can try using different compiler optimization levels. With arm-none-eabi-gcc, the -O3 is almost 2 times faster than -Os.
 - Setting UAES_SBOX_CONFIG=1 will store the 256-byte S-Box in RAM. It saves about 160 bytes of Flash but costs 256 bytes of RAM. Use this option if you have enough RAM but very limited Flash. One such situation is a bootloader.
 - Setting UAES_SBOX_CONFIG=2 will compute the S-Box on the fly. It saves about 100 bytes of Flash without additional RAM usage. However, it costs a lot of CPU time, making it 30~50 times slower than the default configuration. Use this option if both the Flash and RAM are very limited, while you don't care about the performance.
 - Refer to benchmarks in the [Benchmark](#benchmark) section for details.
+
+### CMake configuration
+
+For an application that only needs AES-128 in CBC mode, add these lines
+after the CMake commands in [Usage](#usage). The root project does not
+convert CMake cache variables such as `-DUAES_ENABLE_ALL=0` into compiler
+definitions. Use `PUBLIC` so the library and its consumers see the same
+declarations and context layouts. Rebuild all consumers after changing them.
+
+```cmake
+target_compile_definitions(uaes PUBLIC
+    UAES_ENABLE_ALL=0 UAES_ENABLE_128=1 UAES_ENABLE_CBC=1)
+```
+
+With Arm GCC and GNU ld, compile the library into separate sections
+and enable garbage collection when linking the final executable. You can
+use this independently of mode selection. The following snippet requires
+CMake 3.13 or later.
+
+```cmake
+target_compile_options(uaes PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(your_target PRIVATE -Wl,--gc-sections)
+```
 
 ## Tests
 
@@ -185,14 +212,19 @@ There is a script tests/test_size.sh available to measure the code size of all m
 ```
 arm-none-eabi-gcc -mcpu=cortex-m0 -Os -c -DUAES_ENABLE_ALL=0 -DUAES_ENABLE_XXX -DUAES_ENABLE_YYY
 ```
-then measures the test section size with arm-none-eabi-size. All AES modes are measured individually with different combinations of options. The key size is tested with two situations: 1. Enable only AES-128; 2. Enable all key sizes.
+then measures the text section size with arm-none-eabi-size. All AES modes are measured individually with different combinations of options. The key size is tested with two situations: 1. Enable only AES-128; 2. Enable all key sizes.
 
 The command to run the script is:
 ```
 bash tests/test_size.sh
 ```
 
-The result varies with different compilers, different versions of uAES, and the MCUs. Refer to [tests/test_size_result.md](tests/test_size_result.md) for a reference result.
+The [historical results](tests/test_size_result.md) report the `text` column
+from `arm-none-eabi-size -B` for the relocatable object `uaes.o`. This total
+includes read-only data as well as instructions in `.text`. Check the final
+link map for your target. On a typical MCU, Flash includes code, read-only
+data and the load image of initialized data. Static RAM includes `.data` and
+`.bss`. Budget stack and heap separately.
 
 ### Benchmark of speed and RAM usage
 
