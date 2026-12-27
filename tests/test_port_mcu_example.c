@@ -73,9 +73,18 @@ void UAES_TP_LogBenchmarkTitle(void)
 // Print the benchmark result
 void UAES_TP_LogBenchmarkInfo(const UAES_BM_Info_t *bm_info)
 {
+    // Avoid relying on 64-bit integer format support in SEGGER_RTT_printf.
+    char digits[21]; // Up to 20 decimal digits and the terminator.
+    char *speed = &digits[sizeof(digits) - 1u];
+    uint64_t value = bm_info->speed;
+    *speed = '\0';
+    do {
+        *--speed = (char)('0' + (value % 10u));
+        value /= 10u;
+    } while (value != 0u);
     SEGGER_RTT_printf(
             0,
-            "%s\t%s\t%d\t%d\t%d\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t\n",
+            "%s\t%s\t%d\t%d\t%d\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%s\t\n",
             GCC_OPTIMIZE,
             UAES_BM_MODE_STR[bm_info->mode],
             UAES_KEY_CONFIG,
@@ -90,7 +99,7 @@ void UAES_TP_LogBenchmarkInfo(const UAES_BM_Info_t *bm_info)
             bm_info->watermark_simple_process,
             bm_info->stack_usage1,
             bm_info->stack_usage2,
-            bm_info->speed);
+            speed);
 }
 
 uint32_t UAES_TP_GetTimeMs(void)

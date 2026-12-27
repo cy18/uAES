@@ -112,6 +112,10 @@ if(ENABLE_BENCHMARK)
         test_port_pc.c
     )
     target_link_libraries(benchmark uaes)
+    add_executable(test_benchmark test_benchmark.c benchmark.c)
+    target_link_libraries(test_benchmark uaes)
+    add_test(NAME test_benchmark COMMAND test_benchmark)
+    set_tests_properties(test_benchmark PROPERTIES LABELS "benchmark" SKIP_RETURN_CODE 77)
     add_custom_target(run_benchmark
         COMMAND benchmark
         DEPENDS benchmark

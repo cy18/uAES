@@ -66,7 +66,7 @@ typedef struct {
     size_t watermark_simple_process;
     size_t stack_usage1;
     size_t stack_usage2;
-    size_t speed;
+    uint64_t speed; // Bytes per second, independent of the target's size_t.
 } UAES_BM_Info_t;
 
 // Do benchmarking and write the result to the result pointer.

@@ -488,7 +488,7 @@ void UAES_Benchmark(UAES_BM_Info_t *info)
     uint32_t num_bytes = 0u;
     func_test(OP_INIT, info->key_len);
     uint32_t time_start = UAES_TP_GetTimeMs();
-    for (size_t i = 0u; i < 100000u; ++i) {
+    for (uint32_t i = 0u; i < 100000u; ++i) {
         if ((UAES_TP_GetTimeMs() - time_start) >= TEST_TIME_MS) {
             break;
         }
@@ -497,8 +497,7 @@ void UAES_Benchmark(UAES_BM_Info_t *info)
     uint32_t time_end = UAES_TP_GetTimeMs();
     uint32_t time_diff = time_end - time_start;
     if (time_diff != 0u) {
-        uint64_t speed = (uint64_t)num_bytes * 1000u / time_diff;
-        info->speed = (size_t)speed;
+        info->speed = (uint64_t)num_bytes * 1000u / time_diff;
     } else {
         info->speed = 0u;
     }

@@ -28,6 +28,7 @@
 #include "test_port.h"
 #include "uaes.h"
 
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 #if defined(_WIN32)
@@ -69,7 +70,7 @@ void UAES_TP_LogBenchmarkTitle(void)
 // Print the benchmark result
 void UAES_TP_LogBenchmarkInfo(const UAES_BM_Info_t *bm_info)
 {
-    printf("%s\t%d\t%d\t%d\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t\n",
+    printf("%s\t%d\t%d\t%d\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%" PRIu64 "\t\n",
            UAES_BM_MODE_STR[bm_info->mode],
            UAES_KEY_CONFIG,
            UAES_32BIT_CONFIG,
