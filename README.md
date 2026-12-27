@@ -196,11 +196,15 @@ The result varies with different compilers, different versions of uAES, and the 
 
 ### Benchmark of speed and RAM usage
 
+`Speed` reports whole bytes per second, including for CFB1. The timer supplies
+milliseconds. Rebuild custom benchmark ports with the updated `benchmark.h`
+and print `UAES_BM_Info_t.speed` as a `uint64_t`.
+
 The source file tests/benchmark.c tests the speed and RAM usage of all modes. The steps to run the benchmark on PC are simple:
 
   1. Configure the project: cmake -B build -DENABLE_BENCHMARK=1 -S tests
   2. Build the project: cmake --build build
-  3. Run the benchmark: build/uaes_benchmark
+  3. Run the benchmark: build/benchmark
 
 To run the benchmark on MCUs, there are some extra steps:
   1. Add uaes.h, uaes.c, tests/benchmark.c, tests/benchmark.h, tests/test_port.h to your project.

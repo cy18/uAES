@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Configure
-        run: cmake -S tests -B build -DTEST_ALL_OPTIONS=1 -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S tests -B build -DTEST_ALL_OPTIONS=1 -DENABLE_BENCHMARK=1 -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         run: cmake --build build --parallel 2
