@@ -5,7 +5,8 @@ for key in 0 1; do
     for u32 in 0 1; do
         for sbox in 0 1 2; do
             for mode in ECB CBC CFB CFB1 OFB CTR CCM GCM; do
-                echo -e -n "$key\t$sbox\t$u32\t$mode\t128\t"
+                printf -v config '%s\t%s\t%s\t%s' "$key" "$u32" "$sbox" "$mode"
+                printf '%s\t128\t' "$config"
                 arm-none-eabi-gcc -mcpu=cortex-m0 -Os \
                     -DUAES_ENABLE_ALL=0 \
                     -DUAES_ENABLE_$mode=1 \
@@ -16,7 +17,7 @@ for key in 0 1; do
                     -c uaes.c &&
                     arm-none-eabi-size uaes.o -B | grep -o "[0-9]\+" | head -1 &&
                     rm uaes.o
-                echo -e -n "$key\t$u32\t$sbox\t$mode\tAll\t"
+                printf '%s\tAll\t' "$config"
                 arm-none-eabi-gcc -mcpu=cortex-m0 -Os \
                     -DUAES_ENABLE_ALL=0 \
                     -DUAES_ENABLE_$mode=1 \
